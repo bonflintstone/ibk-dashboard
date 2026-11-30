@@ -1,0 +1,27 @@
+require "rails_helper"
+
+RSpec.describe "Recipe feed" do
+  before do
+    Recipe.create!(title: "Older", link: "https://example.com/older", published_at: 2.days.ago)
+    Recipe.create!(title: "Newer", link: "https://example.com/newer", published_at: 1.day.ago)
+  end
+
+  it "renders the recipes newest first behind the token" do
+    get recipe_feed_path(Recipe.feed_token)
+
+    expect(response).to have_http_status(:success)
+    expect(response.media_type).to eq("application/rss+xml")
+    expect(response.headers["X-Robots-Tag"]).to include("noindex")
+
+    rss = Nokogiri::XML(response.body)
+    expect(rss.errors).to be_empty
+    expect(rss.xpath("/rss/channel/item/title").map(&:text)).to eq(%w[Newer Older])
+    expect(rss.at_xpath("/rss/channel/item/link").text).to eq("https://example.com/newer")
+  end
+
+  it "answers 404 for a wrong token" do
+    get recipe_feed_path("nope")
+
+    expect(response).to have_http_status(:not_found)
+  end
+end

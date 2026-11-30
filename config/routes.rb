@@ -20,6 +20,8 @@ Rails.application.routes.draw do
 
   get "feed" => "events#feed", as: :feed, defaults: { format: "rss" }
 
+  get "recipes/:token" => "recipes#feed", as: :recipe_feed, defaults: { format: "rss" }
+
   resource :bookmarks, only: %i[show update] do
     post :merge
     get :qr

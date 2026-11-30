@@ -19,6 +19,7 @@ Venues without a usable website are scraped from Instagram (`InstagramProfile` +
 Jobs run on [Solid Queue](https://github.com/rails/solid_queue), which runs inside the Puma process (`SOLID_QUEUE_IN_PUMA: true` in `config/deploy.yml`, `plugin :solid_queue` in `config/puma.rb`) — no separate job container. Recurring schedule in `config/recurring.yml`:
 
 - `refetch_events`: runs `RefetchJob` (→ `RefetchAll`) every day at 4am
+- `fetch_vegan_recipes`: runs `FetchVeganRecipes` every day at 5am (private recipe feed at `/recipes/<token>`, token from `Recipe.feed_token`)
 - `clear_solid_queue_finished_jobs`: hourly cleanup of finished jobs
 
 ### Monitoring

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_07_19_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_000000) do
   create_table "bookmark_lists", force: :cascade do |t|
     t.string "token", null: false
     t.datetime "created_at", null: false
@@ -50,6 +50,16 @@ ActiveRecord::Schema[8.0].define(version: 2026_07_19_000000) do
     t.datetime "updated_at", null: false
     t.datetime "fetched_at"
     t.index ["username"], name: "index_instagram_profiles_on_username", unique: true
+  end
+
+  create_table "recipes", force: :cascade do |t|
+    t.string "title", null: false
+    t.string "link", null: false
+    t.datetime "published_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["link"], name: "index_recipes_on_link", unique: true
+    t.index ["published_at"], name: "index_recipes_on_published_at"
   end
 
   create_table "refetch_events", force: :cascade do |t|
