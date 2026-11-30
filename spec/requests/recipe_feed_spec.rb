@@ -34,6 +34,14 @@ RSpec.describe "Recipe feed" do
     expect(description.at_css("p").text).to eq("Tofu & more")
   end
 
+  it "leaves out excluded recipes" do
+    Recipe.create!(title: "With meat", link: "https://example.com/meat", published_at: 1.hour.ago, excluded: true)
+
+    get recipe_feed_path(Recipe.feed_token)
+
+    expect(Nokogiri::XML(response.body).xpath("/rss/channel/item/title").map(&:text)).to eq(%w[Newer Older])
+  end
+
   it "answers 404 for a wrong token" do
     get recipe_feed_path("nope")
 

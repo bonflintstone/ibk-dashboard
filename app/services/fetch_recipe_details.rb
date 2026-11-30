@@ -5,47 +5,46 @@
 # Only the search snippet and the address of the picture are kept, never the
 # recipe itself.
 #
-# A recipe is looked up once, whether or not a match was found. Without
-# SERPER_API_KEY, or once Serper declines a request, the run ends and the
-# remaining recipes wait for the next day.
+# A recipe is looked up once, whether or not a match was found. Recipes that
+# DiscoverRecipes stored with their address only need the picture. A recipe
+# whose address another one already has is the same page under a second
+# headline and gets excluded from the feed. Without SERPER_API_KEY, or once
+# Serper declines a request, the run ends and the remaining recipes wait for
+# the next day.
 class FetchRecipeDetails
-  ENDPOINT = "https://google.serper.dev".freeze
   SITE = "seriouseats.com".freeze
   BATCH_SIZE = 20
   QUERY_WORDS = 8
   IGNORED_WORDS = %w[with from that this your these have recipe].freeze
 
-  class Declined < StandardError; end
-
   def self.call
     return if ENV["SERPER_API_KEY"].blank?
 
-    Recipe.where(details_fetched_at: nil).order(published_at: :desc).limit(BATCH_SIZE).each do |recipe|
+    pending = Recipe.where(excluded: false, details_fetched_at: nil).order(published_at: :desc).limit(BATCH_SIZE)
+    pending.each do |recipe|
       # The whole headline is often too specific for the site search.
-      query = "site:#{SITE} #{straighten(recipe.title).split.first(QUERY_WORDS).join(" ")}"
-      page = matching_page(recipe, search("search", query).fetch("organic", []))
-      picture = page && search("images", query).fetch("images", []).find { |image| image["link"] == page["link"] }
+      query = "site:#{SITE} #{straighten(recipe.title).delete_suffix(" ...").split.first(QUERY_WORDS).join(" ")}"
+      page = known_page(recipe) || matching_page(recipe, SerperSearch.call("search", q: query).fetch("organic", []))
 
+      if page && Recipe.where(url: page["link"]).where.not(id: recipe.id).exists?
+        recipe.update!(excluded: true, details_fetched_at: Time.current)
+        next
+      end
+
+      pictures = page ? SerperSearch.call("images", q: query).fetch("images", []) : []
       recipe.update!(
         url: page&.dig("link"),
         summary: page&.dig("snippet").presence,
-        image_url: picture&.dig("imageUrl"),
+        image_url: pictures.find { |image| image["link"] == page["link"] }&.dig("imageUrl"),
         details_fetched_at: Time.current
       )
     end
-  rescue Declined => error
+  rescue SerperSearch::Declined => error
     Rails.logger.warn("FetchRecipeDetails: #{error.message}, stopping this run")
   end
 
-  def self.search(kind, query)
-    response = HTTParty.post(
-      "#{ENDPOINT}/#{kind}",
-      headers: { "X-API-KEY" => ENV["SERPER_API_KEY"], "Content-Type" => "application/json" },
-      body: { q: query, num: 10 }.to_json
-    )
-    raise Declined, "Serper answered HTTP #{response.code}" unless response.code == 200
-
-    response.parsed_response
+  def self.known_page(recipe)
+    { "link" => recipe.url, "snippet" => recipe.summary } if recipe.url.present?
   end
 
   # Results are ranked by relevance, so the first one may be another recipe.
@@ -82,6 +81,6 @@ class FetchRecipeDetails
     text.to_s.tr("’‘“”", %q(''""))
   end
 
-  private_class_method :search, :matching_page, :same_title?, :similar_title?, :significant_words,
+  private_class_method :known_page, :matching_page, :same_title?, :similar_title?, :significant_words,
                        :normalize, :straighten
 end

@@ -6,6 +6,6 @@ class RecipesController < ApplicationController
     end
 
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    @recipes = Recipe.order(published_at: :desc).limit(50)
+    @recipes = Recipe.where(excluded: false).order(published_at: :desc).limit(50)
   end
 end

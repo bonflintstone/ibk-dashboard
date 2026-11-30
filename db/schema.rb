@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_200000) do
   create_table "bookmark_lists", force: :cascade do |t|
     t.string "token", null: false
     t.datetime "created_at", null: false
@@ -62,6 +62,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_100000) do
     t.text "summary"
     t.string "image_url"
     t.datetime "details_fetched_at"
+    t.boolean "excluded", default: false, null: false
     t.index ["link"], name: "index_recipes_on_link", unique: true
     t.index ["published_at"], name: "index_recipes_on_published_at"
   end

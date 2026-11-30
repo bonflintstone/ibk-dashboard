@@ -18,6 +18,10 @@ production:
     command: "FetchVeggieRecipes.call"
     schedule: every day at 5am
 
+  discover_recipes:
+    command: "DiscoverRecipes.call"
+    schedule: every day at 5:05am
+
   fetch_recipe_details:
     command: "FetchRecipeDetails.call"
     schedule: every day at 5:10am

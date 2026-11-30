@@ -82,6 +82,38 @@ RSpec.describe FetchRecipeDetails do
     expect(HTTParty).to have_received(:post).once
   end
 
+  it "only looks for the picture when the address is already known" do
+    recipe = create_recipe(url: page["link"], summary: "Known snippet.")
+    stub_search(pictures: [ picture ])
+
+    described_class.call
+
+    expect(HTTParty).not_to have_received(:post).with("https://google.serper.dev/search", anything)
+    expect(recipe.reload).to have_attributes(
+      summary: "Known snippet.", image_url: "https://www.seriouseats.com/thmb/migas.jpg"
+    )
+  end
+
+  it "excludes a recipe whose page another recipe already has" do
+    create_recipe(link: "https://news.google.com/rss/articles/first", url: page["link"], details_fetched_at: 1.day.ago)
+    duplicate = create_recipe
+    stub_search(pages: [ page ], pictures: [ picture ])
+
+    described_class.call
+
+    expect(duplicate.reload).to have_attributes(excluded: true, url: nil)
+    expect(HTTParty).not_to have_received(:post).with("https://google.serper.dev/images", anything)
+  end
+
+  it "leaves excluded recipes alone" do
+    create_recipe(excluded: true)
+    stub_search(pages: [ page ])
+
+    described_class.call
+
+    expect(HTTParty).not_to have_received(:post)
+  end
+
   it "stops the run when Serper declines and retries those recipes later" do
     first = create_recipe
     second = create_recipe(link: "https://news.google.com/rss/articles/other", published_at: 2.days.ago)
