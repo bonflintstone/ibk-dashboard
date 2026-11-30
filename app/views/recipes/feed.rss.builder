@@ -1,8 +1,8 @@
 xml.instruct! :xml, version: "1.0"
 xml.rss version: "2.0" do
   xml.channel do
-    xml.title "Serious Eats – Vegan"
-    xml.description "Vegan recipes from Serious Eats"
+    xml.title "Serious Eats – Vegan & Vegetarian"
+    xml.description "Vegan and vegetarian recipes from Serious Eats"
     xml.link "https://www.seriouseats.com/"
     xml.language "en"
     xml.lastBuildDate (@recipes.first&.published_at || Time.current).rfc2822

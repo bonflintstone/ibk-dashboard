@@ -14,8 +14,8 @@ production:
     class: RefetchJob
     schedule: every day at 4am
 
-  fetch_vegan_recipes:
-    command: "FetchVeganRecipes.call"
+  fetch_veggie_recipes:
+    command: "FetchVeggieRecipes.call"
     schedule: every day at 5am
 
   clear_solid_queue_finished_jobs:

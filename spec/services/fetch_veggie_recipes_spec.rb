@@ -1,6 +1,6 @@
 require "rails_helper"
 
-RSpec.describe FetchVeganRecipes do
+RSpec.describe FetchVeggieRecipes do
   def item(title:, link:, date: "Mon, 18 May 2026 07:00:00 GMT")
     "<item><title>#{title}</title><link>#{link}</link><pubDate>#{date}</pubDate></item>"
   end
@@ -32,6 +32,8 @@ RSpec.describe FetchVeganRecipes do
     described_class.call
 
     expect(Recipe.count).to eq(2)
+    expect(HTTParty).to have_received(:get)
+      .with(anything, query: hash_including(q: /intitle:vegetarian/)).at_least(:once)
     expect(Recipe.find_by!(link: "https://example.com/migas").published_at).to eq(Time.utc(2026, 5, 18, 7))
   end
 
@@ -46,6 +48,6 @@ RSpec.describe FetchVeganRecipes do
   it "raises when the source returns nothing" do
     stub_source
 
-    expect { described_class.call }.to raise_error(FetchVeganRecipes::EmptyFeed)
+    expect { described_class.call }.to raise_error(FetchVeggieRecipes::EmptyFeed)
   end
 end
