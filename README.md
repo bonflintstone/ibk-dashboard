@@ -20,6 +20,7 @@ Jobs run on [Solid Queue](https://github.com/rails/solid_queue), which runs insi
 
 - `refetch_events`: runs `RefetchJob` (→ `RefetchAll`) every day at 4am
 - `fetch_veggie_recipes`: runs `FetchVeggieRecipes` every day at 5am (private recipe feed at `/recipes/<token>`, token from `Recipe.feed_token`)
+- `fetch_recipe_details`: runs `FetchRecipeDetails` every day at 5:10am (address, short abstract and picture for the feed's recipes from Google results via the Serper search API, 20 recipes per run, two searches each; needs `SERPER_API_KEY`)
 - `clear_solid_queue_finished_jobs`: hourly cleanup of finished jobs
 
 ### Monitoring

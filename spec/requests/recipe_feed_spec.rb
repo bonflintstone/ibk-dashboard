@@ -19,6 +19,21 @@ RSpec.describe "Recipe feed" do
     expect(rss.at_xpath("/rss/channel/item/link").text).to eq("https://example.com/newer")
   end
 
+  it "shows the recipe's own address, abstract and picture once known" do
+    Recipe.create!(title: "Detailed", link: "https://example.com/redirect", published_at: 1.hour.ago,
+                   url: "https://example.com/recipe", summary: "Tofu & more",
+                   image_url: "https://example.com/picture.jpg")
+
+    get recipe_feed_path(Recipe.feed_token)
+
+    item = Nokogiri::XML(response.body).at_xpath("/rss/channel/item")
+    expect(item.at_xpath("link").text).to eq("https://example.com/recipe")
+    expect(item.at_xpath("guid").text).to eq("https://example.com/redirect")
+    description = Nokogiri::HTML.fragment(item.at_xpath("description").text)
+    expect(description.at_css("img")["src"]).to eq("https://example.com/picture.jpg")
+    expect(description.at_css("p").text).to eq("Tofu & more")
+  end
+
   it "answers 404 for a wrong token" do
     get recipe_feed_path("nope")
 

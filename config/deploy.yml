@@ -32,6 +32,7 @@ env:
     - DECODO_AUTH
     - DECODO_URL
     - SENTRY_DSN
+    - SERPER_API_KEY
   clear:
     SOLID_QUEUE_IN_PUMA: true
 
