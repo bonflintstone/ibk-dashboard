@@ -8,6 +8,8 @@ const HINTS = 3
 // How far from a street a click still counts, in screen pixels.
 const TOLERANCE = { mouse: 12, touch: 24, pen: 16 }
 const MIN_VIEW_WIDTH = 250
+// Two same-named streets whose ends are this close (in metres) are one street.
+const MEETING_DISTANCE = 40
 
 // ?spiel=Wilten (or alles, innsbruck, umgebung) opens that game directly.
 const GAME_PARAM = "spiel"
@@ -24,26 +26,30 @@ const GAME_PARAM = "spiel"
 // Streets are cut at quarter borders, so only the stretch of a street inside
 // the game's area is in play; the rest is greyed out.
 //
-// Games are picked in a menu that opens on page load; behind it, and whenever
-// "Erkunden" is chosen there, the whole map can be explored: hovering or
-// tapping a street shows its name.
+// The menu opens on page load: first the area is picked, then a second
+// screen shows that area's leaderboard and starts a game or practice. Behind
+// the menu, and whenever "Erkunden" is chosen there, the whole map can be
+// explored: hovering or tapping a street shows its name.
 //
 // A game asks for the area's streets in random order, one click each. Every
 // wrong click (or giving up on a street) costs one of three lives; the score
 // is the number of streets found before the lives run out. The best score
 // per game and the last game played live in localStorage.
 //
-// "Üben" is the same without lives or an end: a miss only resets the streak,
-// the missed street comes back a little later, and the longest streak per
-// area is the record.
+// "Üben" is the same without lives, points or an end: a miss only resets the
+// streak, the missed street comes back a little later, and the longest
+// streak per area is the record. Only games with lives are on the
+// leaderboard.
 export default class extends Controller {
   static targets = [
     "svg", "prompt", "promptLabel", "feedback", "band", "bar", "score", "lives", "streak", "best", "stats",
-    "games", "menu", "tooltip", "selectionLabel", "kindButton", "rules", "livesBox", "bestLabel",
+    "nameForm", "nameInput", "rank", "boardList", "boardNote",
+    "games", "menu", "stepPick", "stepGame", "detailTitle", "detailNote",
+    "tooltip", "selectionLabel", "scoreBox", "livesBox", "bestLabel",
     "hintButton", "skipButton", "nextButton", "restartButton",
     "overlay", "overlayLabel", "overlayScore", "overlayText"
   ]
-  static values = { url: String }
+  static values = { url: String, scoresUrl: String }
 
   async connect() {
     this.saved = this.load()
@@ -81,12 +87,13 @@ export default class extends Controller {
   // ---- Persistence -------------------------------------------------------
 
   load() {
-    const fallback = { game: "innsbruck", kind: "spiel", scores: {}, streaks: {} }
+    const fallback = { game: "innsbruck", kind: "spiel", name: "", scores: {}, streaks: {} }
     try {
       const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {}
       return {
         game: stored.game ?? fallback.game,
         kind: stored.kind === "ueben" ? "ueben" : "spiel",
+        name: stored.name ?? "",
         scores: stored.scores ?? {},
         streaks: stored.streaks ?? {}
       }
@@ -96,7 +103,7 @@ export default class extends Controller {
   }
 
   save() {
-    this.saved.game = this.game.key
+    if (this.game) this.saved.game = this.game.key
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.saved))
     } catch {
@@ -111,13 +118,6 @@ export default class extends Controller {
 
   get practice() {
     return this.mode === "quiz" && this.kind === "ueben"
-  }
-
-  // The switch at the top of the menu: play with three lives, or practise.
-  // It only takes effect with the next game picked.
-  setKind(event) {
-    this.saved.kind = event.currentTarget.dataset.kind
-    this.refreshGameList()
   }
 
   // ---- Building the map --------------------------------------------------
@@ -171,6 +171,7 @@ export default class extends Controller {
       street.bounds = this.union(street.parts.map((part) => part.bounds))
       return street
     })
+    this.linkContinuations()
 
     this.games = this.buildGames()
     const requested = new URLSearchParams(window.location.search).get(GAME_PARAM)?.trim().toLowerCase()
@@ -180,6 +181,31 @@ export default class extends Controller {
       this.games.find((game) => game.key === this.saved.game) ??
       this.games.find((game) => game.key === "innsbruck")
     this.buildGameList()
+  }
+
+  // A street that carries on into a neighbouring municipality is cut there
+  // into two streets of the same name. They are found here (same name, ends
+  // meeting) so that pointing at one lights up the whole street.
+  linkContinuations() {
+    const ends = (street) => street.parts.flatMap((part) => part.lines.flatMap((line) => [[line[0], line[1]], [line.at(-2), line.at(-1)]]))
+    const byName = new Map()
+    for (const street of this.streets) {
+      street.whole = [street]
+      if (!byName.has(street.name)) byName.set(street.name, [])
+      byName.get(street.name).push(street)
+    }
+    for (const group of byName.values()) {
+      if (group.length < 2) continue
+      const points = group.map(ends)
+      for (let i = 0; i < group.length; i++) {
+        for (let j = i + 1; j < group.length; j++) {
+          const meet = points[i].some(([ax, ay]) => points[j].some(([bx, by]) => Math.hypot(ax - bx, ay - by) <= MEETING_DISTANCE))
+          if (!meet || group[i].whole === group[j].whole) continue
+          const whole = [...group[i].whole, ...group[j].whole]
+          for (const street of whole) street.whole = whole
+        }
+      }
+    }
   }
 
   path(parent, d, className) {
@@ -251,13 +277,18 @@ export default class extends Controller {
       const grid = document.createElement("div")
       grid.className = "grid grid-cols-2 gap-2 sm:grid-cols-3"
       for (const game of this.games.filter((game) => game.group === group)) {
-        grid.appendChild(this.gameButton(game, "flex cursor-pointer items-baseline justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-gray-900", "font-semibold"))
+        grid.appendChild(this.gameButton(game, "flex cursor-pointer flex-col gap-0.5 rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-gray-900", "font-semibold"))
       }
       container.append(heading, grid)
     }
   }
 
+  // A tile: the area with its number of streets, the player's own best and
+  // the leaderboard's record.
   gameButton(game, className, labelClass) {
+    const names = new Set(this.streets.filter((street) => street.zones.some((zone) => game.zones.includes(zone))).map((street) => street.name))
+    game.total = names.size
+
     const button = document.createElement("button")
     button.type = "button"
     button.className = className
@@ -265,7 +296,12 @@ export default class extends Controller {
     button.dataset.action = "street-game#chooseGame"
     const label = document.createElement("span")
     label.className = labelClass
-    label.textContent = game.label
+    label.textContent = `${game.label} `
+    const total = document.createElement("span")
+    total.className = "font-normal text-gray-500"
+    total.textContent = `(${game.total})`
+    total.title = `${game.total} Straßen`
+    label.appendChild(total)
     button.appendChild(label)
     if (game.note) {
       const note = document.createElement("span")
@@ -273,19 +309,55 @@ export default class extends Controller {
       note.textContent = game.note
       button.appendChild(note)
     }
-    const names = new Set(this.streets.filter((street) => street.zones.some((zone) => game.zones.includes(zone))).map((street) => street.name))
-    game.total = names.size
-    const count = document.createElement("span")
-    count.className = game.note ? "mt-auto pt-3 text-sm font-semibold tabular-nums text-gray-700" : "shrink-0 text-xs whitespace-nowrap tabular-nums text-gray-500"
-    count.dataset.role = "count"
-    button.appendChild(count)
+    const stats = document.createElement("span")
+    stats.className = game.note ? "mt-auto flex flex-col pt-3 text-sm tabular-nums text-gray-700" : "flex flex-wrap gap-x-3 text-xs tabular-nums text-gray-500"
+    for (const role of ["own", "record"]) {
+      const line = document.createElement("span")
+      line.dataset.role = role
+      stats.appendChild(line)
+    }
+    button.appendChild(stats)
     return button
   }
 
+  // First step of the menu: an area was picked, show its screen.
   chooseGame(event) {
-    this.game = this.games.find((game) => game.key === event.currentTarget.dataset.game)
+    this.showDetail(this.games.find((game) => game.key === event.currentTarget.dataset.game))
+  }
+
+  // Second step: the area's leaderboard, and the choice between a game with
+  // three lives and practice.
+  showDetail(game) {
+    this.picked = game
+    this.detailTitleTarget.textContent = game.label
+    const facts = [`${game.total} Straßen`]
+    if (this.bestFor(game, "spiel")) facts.push(`Dein Rekord ${this.bestFor(game, "spiel")}`)
+    if (this.bestFor(game, "ueben")) facts.push(`Beste Serie beim Üben ${this.bestFor(game, "ueben")}`)
+    this.detailNoteTarget.textContent = facts.join(" · ")
+    for (const input of this.nameInputTargets) input.value = this.saved.name
+    this.showStep("game")
+    this.loadBoard()
+  }
+
+  showPick() {
+    this.refreshGameList()
+    this.loadRecords()
+    this.showStep("pick")
+  }
+
+  showStep(step) {
+    this.stepPickTarget.classList.toggle("hidden", step !== "pick")
+    this.stepGameTarget.classList.toggle("hidden", step !== "game")
+    this.menuTarget.classList.remove("hidden")
+    this.menuTarget.classList.add("flex")
+  }
+
+  // "Spiel starten" or "Üben" on the area's screen.
+  play(event) {
+    this.game = this.picked
+    this.kind = event.currentTarget.dataset.kind
+    this.saved.kind = this.kind
     this.mode = "quiz"
-    this.kind = this.saved.kind
     this.save()
     this.closeMenu()
     this.startGame()
@@ -299,10 +371,12 @@ export default class extends Controller {
   }
 
   openMenu() {
-    this.saved.kind = this.kind
-    this.refreshGameList()
-    this.menuTarget.classList.remove("hidden")
-    this.menuTarget.classList.add("flex")
+    this.showPick()
+  }
+
+  // The leaderboard of the game just played (or being played).
+  openBoard() {
+    this.showDetail(this.game)
   }
 
   closeMenu() {
@@ -315,35 +389,30 @@ export default class extends Controller {
     if (event.target === event.currentTarget) this.closeMenu()
   }
 
-  // Marks the game being played and shows each game's record.
+  // Marks the game being played and shows, per game, the player's own best
+  // and the leaderboard's record.
   refreshGameList() {
-    const practising = this.saved.kind === "ueben"
     for (const button of this.gamesTarget.querySelectorAll("button")) {
       const game = this.games.find((candidate) => candidate.key === button.dataset.game)
-      const on = this.mode === "quiz" && game === this.game && this.kind === this.saved.kind
+      const on = this.mode === "quiz" && game === this.game
       button.classList.toggle("border-gray-900", on)
       button.classList.toggle("bg-amber-50", on)
-      button.setAttribute("aria-pressed", on)
-      const count = button.querySelector("[data-role=count]")
-      const best = this.bestFor(game, this.saved.kind)
-      if (practising) {
-        count.textContent = game.note ? `Beste Serie ${best} · ${game.total} Straßen` : `${best} · ${game.total}`
-        count.title = `Beste Serie ${best}, ${game.total} Straßen`
-      } else {
-        count.textContent = game.note ? `Rekord ${best} von ${game.total}` : `${best}/${game.total}`
-        count.title = `Rekord ${best} von ${game.total} Straßen`
-      }
+      button.querySelector("[data-role=own]").textContent = `Dein Bestwert ${this.bestFor(game, "spiel") || "–"}`
+      button.querySelector("[data-role=record]").textContent = `Rekord ${this.records?.[game.key] ?? "–"}`
     }
-    for (const button of this.kindButtonTargets) {
-      const on = button.dataset.kind === this.saved.kind
-      button.classList.toggle("bg-gray-900", on)
-      button.classList.toggle("text-white", on)
-      button.setAttribute("aria-pressed", on)
-    }
-    this.rulesTarget.textContent = practising
-      ? "Üben ohne Ende: Ein Fehler setzt nur die Serie zurück. Wie lang wird deine Serie?"
-      : "Drei Fehler, dann ist das Spiel vorbei – wie viele Straßen schaffst du?"
     this.selectionLabelTarget.textContent = this.mode === "quiz" ? `${this.game.label}${this.practice ? " · Üben" : ""}` : "Erkunden"
+  }
+
+  // Fetches every game's leaderboard record for the tiles.
+  async loadRecords() {
+    try {
+      const response = await fetch(this.scoresUrlValue)
+      if (!response.ok) return
+      this.records = (await response.json()).records
+      this.refreshGameList()
+    } catch {
+      // The tiles simply keep showing no record.
+    }
   }
 
   resetRecords() {
@@ -378,6 +447,7 @@ export default class extends Controller {
     this.selection = new Set(this.mode === "quiz" ? this.game.zones : this.zones.keys())
     this.statsTarget.classList.toggle("invisible", this.mode !== "quiz")
     this.livesBoxTarget.classList.toggle("hidden", this.practice)
+    this.scoreBoxTarget.classList.toggle("hidden", this.practice)
     this.bestLabelTarget.textContent = this.practice ? "Beste Serie" : "Rekord"
 
     // Streets sharing a name (a Dorfstraße in two villages) are one question;
@@ -498,7 +568,7 @@ export default class extends Controller {
     }
 
     this.say(this.streak > 1 ? `Richtig! ${this.streak} in Folge.` : "Richtig!", "good")
-    this.pop(this.scoreTarget)
+    this.pop(this.practice ? this.streakTarget : this.scoreTarget)
     this.clearMarks()
     question.streets.forEach((street) => this.raise(street, "sg-right"))
     this.showButtons()
@@ -601,6 +671,101 @@ export default class extends Controller {
     this.overlayTextTarget.textContent = `von ${this.total} Straßen · ${text}`
     this.overlayTarget.classList.remove("hidden")
     this.overlayTarget.classList.add("flex")
+
+    // Leaderboard: enter the result, or ask for a name first.
+    this.rankTarget.classList.add("hidden")
+    const nameless = this.score > 0 && !this.saved.name
+    this.nameFormTarget.classList.toggle("hidden", !nameless)
+    this.nameFormTarget.classList.toggle("flex", nameless)
+    this.finished = { game: this.game, score: this.score }
+    if (this.score > 0 && this.saved.name) this.showRank(this.submitScore(this.game, this.score))
+  }
+
+  // ---- Leaderboard ---------------------------------------------------------
+
+  // Sends a result to the leaderboard; resolves to { top, rank, best } or
+  // null when there is no name yet or the server cannot be reached.
+  async submitScore(game, score) {
+    if (!this.saved.name || score <= 0) return null
+    try {
+      const response = await fetch(this.scoresUrlValue, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": document.querySelector("meta[name=csrf-token]")?.content ?? "" },
+        body: JSON.stringify({ game: game.key, name: this.saved.name, score })
+      })
+      return response.ok ? await response.json() : null
+    } catch {
+      return null
+    }
+  }
+
+  async showRank(submission) {
+    const result = await submission
+    const rank = this.rankTarget
+    rank.textContent = result
+      ? `Platz ${result.rank} in der Bestenliste als ${this.saved.name}`
+      : "Die Bestenliste ist gerade nicht erreichbar."
+    rank.classList.remove("hidden")
+  }
+
+  // The name form on the result card: remembers the name and enters the result.
+  enterName(event) {
+    event.preventDefault()
+    const input = event.currentTarget.querySelector("input")
+    if (!this.setName(input.value) || !this.finished) return
+    this.nameFormTarget.classList.add("hidden")
+    this.nameFormTarget.classList.remove("flex")
+    this.showRank(this.submitScore(this.finished.game, this.finished.score))
+  }
+
+  // The name field in the menu.
+  rename(event) {
+    this.setName(event.currentTarget.value)
+  }
+
+  setName(value) {
+    this.saved.name = value.trim().replace(/\s+/g, " ").slice(0, 20)
+    this.save()
+    for (const input of this.nameInputTargets) input.value = this.saved.name
+    return this.saved.name !== ""
+  }
+
+  // Fills the leaderboard on the picked area's screen.
+  async loadBoard() {
+    const game = this.picked
+    const list = this.boardListTarget
+    const note = this.boardNoteTarget
+    list.replaceChildren()
+    note.textContent = "Lädt …"
+    let top
+    try {
+      const response = await fetch(`${this.scoresUrlValue}?${new URLSearchParams({ game: game.key })}`)
+      if (!response.ok) throw new Error(response.status)
+      top = (await response.json()).top
+    } catch {
+      if (game === this.picked) note.textContent = "Die Bestenliste ist gerade nicht erreichbar."
+      return
+    }
+    // Ignore an answer that a newer choice has overtaken.
+    if (game !== this.picked) return
+
+    top.forEach((entry, index) => {
+      const row = document.createElement("li")
+      const mine = entry.name === this.saved.name
+      row.className = `flex items-baseline gap-3 px-2 py-1.5 ${mine ? "rounded bg-amber-50 font-bold" : ""}`
+      const place = document.createElement("span")
+      place.className = "w-6 text-right tabular-nums text-gray-500"
+      place.textContent = `${index + 1}.`
+      const name = document.createElement("span")
+      name.className = "min-w-0 flex-1 truncate"
+      name.textContent = entry.name
+      const score = document.createElement("span")
+      score.className = "font-bold tabular-nums"
+      score.textContent = entry.score
+      row.append(place, name, score)
+      list.appendChild(row)
+    })
+    note.textContent = top.length ? "Gefundene Straßen in einem Spiel mit drei Leben." : "Noch keine Einträge – sei die oder der Erste!"
   }
 
   hideOverlay() {
@@ -656,8 +821,10 @@ export default class extends Controller {
   }
 
   flash(street, className) {
-    this.raise(street, className)
-    this.later(() => street.element.classList.remove(className), 1600)
+    for (const piece of street.whole) {
+      this.raise(piece, className)
+      this.later(() => piece.element.classList.remove(className), 1600)
+    }
   }
 
   later(callback, delay) {
@@ -687,11 +854,11 @@ export default class extends Controller {
 
   setHover(street) {
     if (this.hovered === street) return
-    this.hovered?.element.classList.remove("sg-hover")
+    for (const piece of this.hovered?.whole ?? []) piece.element.classList.remove("sg-hover")
     this.hovered = street
-    if (street) {
-      street.element.classList.add("sg-hover")
-      this.streetLayer.appendChild(street.element)
+    for (const piece of street?.whole ?? []) {
+      piece.element.classList.add("sg-hover")
+      this.streetLayer.appendChild(piece.element)
     }
   }
 
@@ -826,7 +993,7 @@ export default class extends Controller {
     if (this.mode === "explore") {
       this.setHover(street)
       this.showTooltip(street.name, point)
-      const zones = street.zones.map((index) => this.zones[index].name).join(", ")
+      const zones = [...new Set(street.whole.flatMap((piece) => piece.zones))].map((index) => this.zones[index].name).join(", ")
       this.ask("Das ist", street.name)
       this.say(zones)
     } else {

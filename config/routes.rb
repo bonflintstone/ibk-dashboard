@@ -32,6 +32,6 @@ Rails.application.routes.draw do
   post "status/refetch" => "status#refetch", as: :status_refetch
   get "impressum" => "pages#imprint", as: :imprint
   get "datenschutz" => "pages#privacy", as: :privacy
-  # Deliberately not linked from anywhere.
   get "street-game" => "pages#street_game", as: :street_game
+  resources :street_game_scores, path: "street-game/scores", only: %i[index create]
 end

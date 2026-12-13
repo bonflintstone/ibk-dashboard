@@ -25,10 +25,10 @@ RSpec.describe "Static pages" do
     expect(response.body).to include("noindex")
   end
 
-  it "does not link the street game from the start page" do
+  it "links the street game in the footer" do
     get root_path
 
-    expect(response.body).not_to include(street_game_path)
+    expect(response.body).to include(%(href="#{street_game_path}"))
   end
 
   it "links imprint and privacy policy in the footer" do

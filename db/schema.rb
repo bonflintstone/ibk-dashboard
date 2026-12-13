@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_13_000000) do
   create_table "bookmark_lists", force: :cascade do |t|
     t.string "token", null: false
     t.datetime "created_at", null: false
@@ -83,6 +83,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_200000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["scraper", "created_at"], name: "index_scraper_runs_on_scraper_and_created_at"
+  end
+
+  create_table "street_game_scores", force: :cascade do |t|
+    t.string "game", null: false
+    t.string "name", null: false
+    t.integer "score", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["game", "name"], name: "index_street_game_scores_on_game_and_name", unique: true
+    t.index ["game", "score"], name: "index_street_game_scores_on_game_and_score"
   end
 
   create_table "visits", force: :cascade do |t|

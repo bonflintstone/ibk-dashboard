@@ -4,6 +4,7 @@
 
 <div class="flex h-dvh flex-col"
      data-controller="street-game"
+     data-street-game-scores-url-value="<%= street_game_scores_path %>"
      data-street-game-url-value="/data/street_game.json?v=<%= data_file.mtime.to_i %>">
   <header class="flex items-center gap-3 border-b border-gray-200 bg-white px-4 py-2 text-sm">
     <h1 class="mr-auto font-semibold text-gray-500">Innsbrucker Straßenspiel</h1>
@@ -24,7 +25,7 @@
       </div>
 
       <dl class="flex items-end gap-6" data-street-game-target="stats">
-        <div title="Gefundene Straßen in diesem Spiel">
+        <div title="Gefundene Straßen in diesem Spiel" data-street-game-target="scoreBox">
           <dt class="text-xs font-bold tracking-widest text-amber-400 uppercase">Punkte</dt>
           <dd class="origin-bottom-left text-4xl leading-none font-extrabold tabular-nums text-amber-400 md:text-5xl" data-street-game-target="score">0</dd>
         </div>
@@ -65,8 +66,16 @@
         <p class="text-sm font-bold tracking-widest text-amber-600 uppercase" data-street-game-target="overlayLabel"></p>
         <p class="mt-2 text-7xl leading-none font-extrabold tabular-nums" data-street-game-target="overlayScore"></p>
         <p class="mt-2 text-gray-600" data-street-game-target="overlayText"></p>
-        <div class="mt-5 flex justify-center gap-3 font-bold">
+        <%# Leaderboard: asks for a name once, then enters results by itself. %>
+        <form class="mt-4 hidden gap-2" data-street-game-target="nameForm" data-action="submit->street-game#enterName">
+          <input type="text" maxlength="20" required placeholder="Dein Name für die Bestenliste" aria-label="Dein Name für die Bestenliste" autocomplete="nickname"
+                 class="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2" data-street-game-target="nameInput">
+          <button class="cursor-pointer rounded-lg bg-amber-400 px-3 py-2 font-bold">Eintragen</button>
+        </form>
+        <p class="mt-3 hidden text-sm font-semibold" data-street-game-target="rank"></p>
+        <div class="mt-5 flex flex-wrap justify-center gap-3 font-bold">
           <button type="button" class="cursor-pointer rounded-xl bg-gray-900 px-5 py-2 text-white" data-action="street-game#restart">Nochmal</button>
+          <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-5 py-2" data-action="street-game#openBoard">Bestenliste</button>
           <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-5 py-2" data-action="street-game#openMenu">Anderes Spiel</button>
         </div>
       </div>
@@ -90,29 +99,57 @@
   <div class="fixed inset-0 z-40 hidden items-center justify-center bg-gray-900/60 p-4"
        data-street-game-target="menu"
        data-action="click->street-game#backdropClose keydown.esc@window->street-game#closeMenu">
-    <div class="max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="street-game-menu-title">
-      <div class="flex items-start justify-between gap-4">
-        <div>
-          <h2 id="street-game-menu-title" class="text-2xl font-extrabold tracking-tight">Innsbrucker Straßenspiel</h2>
-          <p class="mt-1 text-gray-600">Finde die gefragte Straße auf der Karte.</p>
+    <div class="max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-label="Spielmenü">
+      <%# Step one: pick the area. %>
+      <div data-street-game-target="stepPick">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="text-2xl font-extrabold tracking-tight">Innsbrucker Straßenspiel</h2>
+            <p class="mt-1 text-gray-600">Finde die gefragte Straße auf der Karte. Wo möchtest du spielen?</p>
+          </div>
+          <button type="button" class="cursor-pointer text-3xl leading-none text-gray-500 hover:text-gray-900" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
         </div>
-        <button type="button" class="cursor-pointer text-3xl leading-none text-gray-500 hover:text-gray-900" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
+
+        <div class="mt-5" data-street-game-target="games"></div>
+
+        <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
+          <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-4 py-2 font-bold hover:border-gray-900" data-action="street-game#explore">
+            Karte erkunden <span class="font-normal text-gray-500">· ohne Spiel</span>
+          </button>
+          <button type="button" class="cursor-pointer text-xs text-gray-500 underline" data-action="street-game#resetRecords">Meine Rekorde zurücksetzen</button>
+        </div>
       </div>
 
-      <%# Play with three lives, or practise without an end. %>
-      <div class="mt-4 inline-flex overflow-hidden rounded-xl border-2 border-gray-900 font-bold">
-        <button type="button" class="cursor-pointer px-4 py-2" data-street-game-target="kindButton" data-kind="spiel" data-action="street-game#setKind">Spiel <span class="font-normal opacity-70">· 3 Leben</span></button>
-        <button type="button" class="cursor-pointer border-l-2 border-gray-900 px-4 py-2" data-street-game-target="kindButton" data-kind="ueben" data-action="street-game#setKind">Üben <span class="font-normal opacity-70">· Serien sammeln</span></button>
-      </div>
-      <p class="mt-2 text-gray-600" data-street-game-target="rules"></p>
+      <%# Step two: the area's leaderboard, then a game or practice. %>
+      <div class="hidden" data-street-game-target="stepGame">
+        <div class="flex items-start justify-between gap-4">
+          <button type="button" class="cursor-pointer text-sm font-semibold text-gray-500 hover:text-gray-900" data-action="street-game#showPick">← Anderes Gebiet</button>
+          <button type="button" class="cursor-pointer text-3xl leading-none text-gray-500 hover:text-gray-900" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
+        </div>
+        <h2 class="mt-1 text-3xl font-extrabold tracking-tight" data-street-game-target="detailTitle"></h2>
+        <p class="mt-1 text-gray-600" data-street-game-target="detailNote"></p>
 
-      <div class="mt-4" data-street-game-target="games"></div>
+        <div class="mt-5 grid gap-3 sm:grid-cols-2">
+          <button type="button" class="cursor-pointer rounded-xl bg-gray-900 p-4 text-left text-white hover:bg-gray-700" data-kind="spiel" data-action="street-game#play">
+            <span class="block text-xl font-extrabold">Spiel starten</span>
+            <span class="block text-sm text-gray-300">Drei Leben – wie viele Straßen schaffst du? Zählt für die Bestenliste.</span>
+          </button>
+          <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 p-4 text-left hover:border-gray-900" data-kind="ueben" data-action="street-game#play">
+            <span class="block text-xl font-extrabold">Üben</span>
+            <span class="block text-sm text-gray-500">Ohne Leben und ohne Ende. Ein Fehler setzt nur die Serie zurück.</span>
+          </button>
+        </div>
 
-      <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
-        <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-4 py-2 font-bold hover:border-gray-900" data-action="street-game#explore">
-          Karte erkunden <span class="font-normal text-gray-500">· ohne Spiel</span>
-        </button>
-        <button type="button" class="cursor-pointer text-xs text-gray-500 underline" data-action="street-game#resetRecords">Rekorde zurücksetzen</button>
+        <div class="mt-6 flex flex-wrap items-baseline justify-between gap-3">
+          <h3 class="text-xs font-bold tracking-widest text-gray-500 uppercase">Bestenliste</h3>
+          <label class="flex items-center gap-2 text-sm text-gray-600">
+            Dein Name
+            <input type="text" maxlength="20" placeholder="für die Bestenliste" autocomplete="nickname"
+                   class="w-44 rounded-lg border border-gray-300 px-2 py-1 text-gray-900" data-street-game-target="nameInput" data-action="change->street-game#rename">
+          </label>
+        </div>
+        <ol class="mt-2" data-street-game-target="boardList"></ol>
+        <p class="mt-2 text-sm text-gray-500" data-street-game-target="boardNote"></p>
       </div>
     </div>
   </div>
