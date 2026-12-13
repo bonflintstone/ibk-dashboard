@@ -5,6 +5,9 @@ const STORAGE_KEY = "ibk-dashboard-street-game"
 // Mistakes allowed over a whole game, and hints available in it.
 const LIVES = 3
 const HINTS = 3
+// Getting through every street of a game earns this many points for each
+// life left.
+const LIFE_BONUS = 1
 // How far from a street a click still counts, in screen pixels.
 const TOLERANCE = { mouse: 12, touch: 24, pen: 16 }
 const MIN_VIEW_WIDTH = 250
@@ -33,7 +36,8 @@ const GAME_PARAM = "spiel"
 //
 // A game asks for the area's streets in random order, one click each. Every
 // wrong click (or giving up on a street) costs one of three lives; the score
-// is the number of streets found before the lives run out. The best score
+// is the number of streets found before the lives run out, plus a bonus per
+// life left for whoever gets through all of them. The best score
 // per game and the last game played live in localStorage.
 //
 // "Üben" is the same without lives, points or an end: a miss only resets the
@@ -650,6 +654,11 @@ export default class extends Controller {
     this.clearMarks()
     this.hideTooltip()
 
+    // Through every street: each life left is worth extra points.
+    const found = this.score
+    const bonus = completed ? this.lives * LIFE_BONUS : 0
+    this.score += bonus
+
     const previous = this.bestFor(this.game)
     const record = this.score > previous
     if (record) {
@@ -658,17 +667,19 @@ export default class extends Controller {
       this.refreshGameList()
     }
 
-    const streets = `${this.score} ${this.score === 1 ? "Straße" : "Straßen"}`
+    const streets = `${found} ${found === 1 ? "Straße" : "Straßen"}`
+    const hearts = `${this.lives} Leben übrig`
+    const sum = bonus ? `${found} von ${this.total} Straßen + ${bonus} Bonus (${hearts})` : `von ${this.total} Straßen`
     const label = completed ? (this.lives === LIVES ? "Fehlerfrei durchgespielt" : "Alle Straßen geschafft") : "Spiel vorbei"
     const text = record ? `Neuer Rekord für ${this.game.label}!` : `Rekord für ${this.game.label}: ${previous}`
     this.ask(label, `${streets} gefunden`)
-    this.say(`${text} Längste Serie: ${this.bestStreak}.`, record ? "good" : "neutral")
+    this.say(`${bonus ? `+${bonus} Bonus für ${hearts}. ` : ""}${text} Längste Serie: ${this.bestStreak}.`, record ? "good" : "neutral")
     this.showButtons("restart")
     this.updateStats()
 
     this.overlayLabelTarget.textContent = label
     this.overlayScoreTarget.textContent = this.score
-    this.overlayTextTarget.textContent = `von ${this.total} Straßen · ${text}`
+    this.overlayTextTarget.textContent = `${sum} · ${text}`
     this.overlayTarget.classList.remove("hidden")
     this.overlayTarget.classList.add("flex")
 
@@ -765,7 +776,7 @@ export default class extends Controller {
       row.append(place, name, score)
       list.appendChild(row)
     })
-    note.textContent = top.length ? "Gefundene Straßen in einem Spiel mit drei Leben." : "Noch keine Einträge – sei die oder der Erste!"
+    note.textContent = top.length ? "Punkte: gefundene Straßen in einem Spiel mit drei Leben, plus ein Bonuspunkt pro übrigem Leben, wenn alle geschafft sind." : "Noch keine Einträge – sei die oder der Erste!"
   }
 
   hideOverlay() {
