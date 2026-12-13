@@ -1,0 +1,119 @@
+<% content_for :title, "Innsbrucker Straßenspiel" %>
+<%# The version param busts caches whenever the data file is rebuilt. %>
+<% data_file = Rails.public_path.join("data/street_game.json") %>
+
+<div class="flex h-dvh flex-col"
+     data-controller="street-game"
+     data-street-game-url-value="/data/street_game.json?v=<%= data_file.mtime.to_i %>">
+  <header class="flex items-center gap-3 border-b border-gray-200 bg-white px-4 py-2 text-sm">
+    <h1 class="mr-auto font-semibold text-gray-500">Innsbrucker Straßenspiel</h1>
+
+    <button type="button" class="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-300 px-3 py-1 hover:border-gray-900" data-action="street-game#openMenu" aria-haspopup="dialog">
+      <span class="font-semibold" data-street-game-target="selectionLabel">Erkunden</span>
+      <span class="text-gray-500">· Spiel wählen</span>
+    </button>
+  </header>
+
+  <%# The game itself: a dark band that reacts to every answer. %>
+  <div class="relative bg-gray-900 text-white" data-street-game-target="band">
+    <div class="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5 md:px-6 md:py-3">
+      <div class="min-w-0 flex-1 basis-80">
+        <p class="min-h-4 text-xs font-bold tracking-widest text-amber-400 uppercase" data-street-game-target="promptLabel"></p>
+        <p class="text-2xl leading-tight font-extrabold tracking-tight text-balance md:text-4xl" data-street-game-target="prompt">Karte wird geladen …</p>
+        <p class="min-h-6 text-base font-medium text-gray-300 md:text-lg" data-street-game-target="feedback" aria-live="polite"></p>
+      </div>
+
+      <dl class="flex items-end gap-6" data-street-game-target="stats">
+        <div title="Gefundene Straßen in diesem Spiel">
+          <dt class="text-xs font-bold tracking-widest text-amber-400 uppercase">Punkte</dt>
+          <dd class="origin-bottom-left text-4xl leading-none font-extrabold tabular-nums text-amber-400 md:text-5xl" data-street-game-target="score">0</dd>
+        </div>
+        <div title="Drei Fehler, dann ist das Spiel vorbei" data-street-game-target="livesBox">
+          <dt class="text-xs font-bold tracking-widest text-gray-400 uppercase">Leben</dt>
+          <dd class="origin-bottom-left text-2xl leading-none tracking-wide md:text-3xl" data-street-game-target="lives"></dd>
+        </div>
+        <div title="Richtige Antworten in Folge">
+          <dt class="text-xs font-bold tracking-widest text-gray-400 uppercase">Serie</dt>
+          <dd class="text-xl leading-none font-bold tabular-nums md:text-2xl" data-street-game-target="streak">0</dd>
+        </div>
+        <div title="Bestes Ergebnis in diesem Spiel auf diesem Gerät">
+          <dt class="text-xs font-bold tracking-widest text-gray-400 uppercase" data-street-game-target="bestLabel">Rekord</dt>
+          <dd class="text-xl leading-none font-bold tabular-nums md:text-2xl" data-street-game-target="best">0</dd>
+        </div>
+      </dl>
+
+      <div class="flex gap-2 text-base font-bold">
+        <button type="button" class="hidden cursor-pointer rounded-xl border-2 border-gray-500 px-4 py-2 hover:border-white" data-street-game-target="hintButton" data-action="street-game#hint">Tipp</button>
+        <button type="button" class="hidden cursor-pointer rounded-xl border-2 border-gray-500 px-4 py-2 hover:border-white" data-street-game-target="skipButton" data-action="street-game#skip">Auflösen</button>
+        <button type="button" class="hidden cursor-pointer rounded-xl border-2 border-amber-400 bg-amber-400 px-5 py-2 text-gray-900" data-street-game-target="nextButton" data-action="street-game#advance">Weiter</button>
+        <button type="button" class="hidden cursor-pointer rounded-xl border-2 border-amber-400 bg-amber-400 px-5 py-2 text-gray-900" data-street-game-target="restartButton" data-action="street-game#restart">Neues Spiel</button>
+      </div>
+    </div>
+
+    <%# How far through the game's streets we are. %>
+    <div class="h-1 bg-gray-700">
+      <div class="h-full w-0 bg-amber-400 transition-[width] duration-300" data-street-game-target="bar"></div>
+    </div>
+  </div>
+
+  <div class="relative min-h-0 flex-1">
+    <svg class="block h-full w-full touch-none select-none bg-gray-100" data-street-game-target="svg" role="img" aria-label="Straßenkarte von Innsbruck"></svg>
+
+    <%# Result card when the lives are gone or every street was asked. %>
+    <div class="pointer-events-none absolute inset-0 z-10 hidden items-center justify-center p-4" data-street-game-target="overlay">
+      <div class="pointer-events-auto w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-2xl ring-1 ring-gray-200">
+        <p class="text-sm font-bold tracking-widest text-amber-600 uppercase" data-street-game-target="overlayLabel"></p>
+        <p class="mt-2 text-7xl leading-none font-extrabold tabular-nums" data-street-game-target="overlayScore"></p>
+        <p class="mt-2 text-gray-600" data-street-game-target="overlayText"></p>
+        <div class="mt-5 flex justify-center gap-3 font-bold">
+          <button type="button" class="cursor-pointer rounded-xl bg-gray-900 px-5 py-2 text-white" data-action="street-game#restart">Nochmal</button>
+          <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-5 py-2" data-action="street-game#openMenu">Anderes Spiel</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pointer-events-none absolute z-10 hidden -translate-x-1/2 -translate-y-full rounded-lg bg-gray-900 px-3 py-1.5 text-lg font-semibold whitespace-nowrap text-white shadow"
+         data-street-game-target="tooltip"></div>
+
+    <div class="absolute top-3 right-3 flex flex-col overflow-hidden rounded-lg border border-gray-300 bg-white text-xl shadow">
+      <button type="button" class="h-11 w-11 cursor-pointer" data-action="street-game#zoomIn" aria-label="Hineinzoomen">+</button>
+      <button type="button" class="h-11 w-11 cursor-pointer border-t border-gray-300" data-action="street-game#zoomOut" aria-label="Herauszoomen">−</button>
+      <button type="button" class="h-11 w-11 cursor-pointer border-t border-gray-300 text-base" data-action="street-game#fitSelection" aria-label="Auswahl einpassen" title="Auswahl einpassen">⤢</button>
+    </div>
+
+    <p class="absolute right-2 bottom-1 text-xs text-gray-500">
+      Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" class="underline">OpenStreetMap</a>-Mitwirkende
+    </p>
+  </div>
+
+  <%# Game menu: opens on page load, from the header and after a game. %>
+  <div class="fixed inset-0 z-40 hidden items-center justify-center bg-gray-900/60 p-4"
+       data-street-game-target="menu"
+       data-action="click->street-game#backdropClose keydown.esc@window->street-game#closeMenu">
+    <div class="max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="street-game-menu-title">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h2 id="street-game-menu-title" class="text-2xl font-extrabold tracking-tight">Innsbrucker Straßenspiel</h2>
+          <p class="mt-1 text-gray-600">Finde die gefragte Straße auf der Karte.</p>
+        </div>
+        <button type="button" class="cursor-pointer text-3xl leading-none text-gray-500 hover:text-gray-900" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
+      </div>
+
+      <%# Play with three lives, or practise without an end. %>
+      <div class="mt-4 inline-flex overflow-hidden rounded-xl border-2 border-gray-900 font-bold">
+        <button type="button" class="cursor-pointer px-4 py-2" data-street-game-target="kindButton" data-kind="spiel" data-action="street-game#setKind">Spiel <span class="font-normal opacity-70">· 3 Leben</span></button>
+        <button type="button" class="cursor-pointer border-l-2 border-gray-900 px-4 py-2" data-street-game-target="kindButton" data-kind="ueben" data-action="street-game#setKind">Üben <span class="font-normal opacity-70">· Serien sammeln</span></button>
+      </div>
+      <p class="mt-2 text-gray-600" data-street-game-target="rules"></p>
+
+      <div class="mt-4" data-street-game-target="games"></div>
+
+      <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
+        <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-4 py-2 font-bold hover:border-gray-900" data-action="street-game#explore">
+          Karte erkunden <span class="font-normal text-gray-500">· ohne Spiel</span>
+        </button>
+        <button type="button" class="cursor-pointer text-xs text-gray-500 underline" data-action="street-game#resetRecords">Rekorde zurücksetzen</button>
+      </div>
+    </div>
+  </div>
+</div>

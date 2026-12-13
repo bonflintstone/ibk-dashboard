@@ -1,0 +1,885 @@
+import { Controller } from "@hotwired/stimulus"
+
+const SVG_NS = "http://www.w3.org/2000/svg"
+const STORAGE_KEY = "ibk-dashboard-street-game"
+// Mistakes allowed over a whole game, and hints available in it.
+const LIVES = 3
+const HINTS = 3
+// How far from a street a click still counts, in screen pixels.
+const TOLERANCE = { mouse: 12, touch: 24, pen: 16 }
+const MIN_VIEW_WIDTH = 250
+
+// ?spiel=Wilten (or alles, innsbruck, umgebung) opens that game directly.
+const GAME_PARAM = "spiel"
+
+// "Find the street" game on a map of Innsbruck drawn from OpenStreetMap data
+// (public/data/street_game.json, built by script/street_game/build_data.rb).
+//
+// The map is a single SVG that is panned and zoomed through its viewBox.
+// Streets are hit-tested geometrically (nearest street to the click) rather
+// than through DOM events: at city scale the lines sit closer together than
+// a finger is wide, so "the path under the pointer" would be a lottery.
+//
+// A game covers one quarter, the whole city, the surroundings or everything.
+// Streets are cut at quarter borders, so only the stretch of a street inside
+// the game's area is in play; the rest is greyed out.
+//
+// Games are picked in a menu that opens on page load; behind it, and whenever
+// "Erkunden" is chosen there, the whole map can be explored: hovering or
+// tapping a street shows its name.
+//
+// A game asks for the area's streets in random order, one click each. Every
+// wrong click (or giving up on a street) costs one of three lives; the score
+// is the number of streets found before the lives run out. The best score
+// per game and the last game played live in localStorage.
+//
+// "Üben" is the same without lives or an end: a miss only resets the streak,
+// the missed street comes back a little later, and the longest streak per
+// area is the record.
+export default class extends Controller {
+  static targets = [
+    "svg", "prompt", "promptLabel", "feedback", "band", "bar", "score", "lives", "streak", "best", "stats",
+    "games", "menu", "tooltip", "selectionLabel", "kindButton", "rules", "livesBox", "bestLabel",
+    "hintButton", "skipButton", "nextButton", "restartButton",
+    "overlay", "overlayLabel", "overlayScore", "overlayText"
+  ]
+  static values = { url: String }
+
+  async connect() {
+    this.saved = this.load()
+    this.kind = this.saved.kind
+    this.mode = "explore"
+    this.pointers = new Map()
+    this.timers = []
+
+    let data
+    try {
+      const response = await fetch(this.urlValue)
+      if (!response.ok) throw new Error(response.status)
+      data = await response.json()
+    } catch {
+      this.ask("", "Die Karte konnte nicht geladen werden.")
+      return
+    }
+    // Stimulus may have disconnected us while the data was loading.
+    if (!this.element.isConnected) return
+
+    this.build(data)
+    this.bindMap()
+    // A ?spiel= link starts that game right away; otherwise the menu opens
+    // over the explorable map.
+    if (this.requestedGame) this.mode = "quiz"
+    this.startGame()
+    if (!this.requestedGame) this.openMenu()
+  }
+
+  disconnect() {
+    this.clearTimers()
+    this.resizeObserver?.disconnect()
+  }
+
+  // ---- Persistence -------------------------------------------------------
+
+  load() {
+    const fallback = { game: "innsbruck", kind: "spiel", scores: {}, streaks: {} }
+    try {
+      const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {}
+      return {
+        game: stored.game ?? fallback.game,
+        kind: stored.kind === "ueben" ? "ueben" : "spiel",
+        scores: stored.scores ?? {},
+        streaks: stored.streaks ?? {}
+      }
+    } catch {
+      return fallback
+    }
+  }
+
+  save() {
+    this.saved.game = this.game.key
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.saved))
+    } catch {
+      // Private mode or a full quota: the game works without remembering.
+    }
+  }
+
+  // The record: streets found in a game, or the longest streak when practising.
+  bestFor(game, kind = this.kind) {
+    return (kind === "ueben" ? this.saved.streaks : this.saved.scores)[game.key] ?? 0
+  }
+
+  get practice() {
+    return this.mode === "quiz" && this.kind === "ueben"
+  }
+
+  // The switch at the top of the menu: play with three lives, or practise.
+  // It only takes effect with the next game picked.
+  setKind(event) {
+    this.saved.kind = event.currentTarget.dataset.kind
+    this.refreshGameList()
+  }
+
+  // ---- Building the map --------------------------------------------------
+
+  build(data) {
+    this.mapWidth = data.width
+    this.mapHeight = data.height
+    this.zones = data.zones
+    const svg = this.svgTarget
+    const layer = () => svg.appendChild(document.createElementNS(SVG_NS, "g"))
+    const zoneLayer = layer()
+    const waterLayer = layer()
+    const outlineLayer = layer()
+    const linkLayer = layer()
+    this.streetLayer = layer()
+    this.labelLayer = layer()
+
+    this.zones.forEach((zone, index) => {
+      zone.element = this.path(zoneLayer, zone.rings.map((ring) => `${this.pathData(ring)}Z`).join(""), "sg-zone")
+      zone.element.style.setProperty("--sg-hue", (index * 47) % 360)
+      zone.labelElement = this.labelLayer.appendChild(document.createElementNS(SVG_NS, "text"))
+      zone.labelElement.setAttribute("x", zone.label[0])
+      zone.labelElement.setAttribute("y", zone.label[1])
+      zone.labelElement.setAttribute("class", "sg-label")
+      zone.labelElement.textContent = zone.name
+    })
+
+    data.water.forEach((river) => {
+      // Rivers are drawn at their rough real width so they scale with the map.
+      this.path(waterLayer, this.pathData(river.line), "sg-water").setAttribute("stroke-width", river.name === "Inn" ? 70 : 18)
+    })
+    this.path(outlineLayer, `${this.pathData(data.city)}Z`, "sg-city")
+    // Unnamed roundabouts and links, so that streets do not end in mid-air.
+    this.path(linkLayer, (data.links || []).map((line) => this.pathData(line)).join(""), "sg-link")
+
+    // A street is a group of parts, one per quarter it runs through, so a
+    // quarter can be played with only the stretch that lies inside it. State
+    // (found, wrong, revealed …) is a class on the group; whether a part is
+    // in play is a class on the part.
+    this.streets = data.streets.map((raw) => {
+      const street = { name: raw.n, major: raw.m === 1, active: true, done: false }
+      street.element = this.streetLayer.appendChild(document.createElementNS(SVG_NS, "g"))
+      street.parts = raw.p.map(([zone, lines]) => ({
+        zone,
+        lines,
+        active: true,
+        bounds: this.boundsOf(lines),
+        element: this.path(street.element, lines.map((line) => this.pathData(line)).join(""), "sg-street")
+      }))
+      street.zones = street.parts.map((part) => part.zone)
+      street.bounds = this.union(street.parts.map((part) => part.bounds))
+      return street
+    })
+
+    this.games = this.buildGames()
+    const requested = new URLSearchParams(window.location.search).get(GAME_PARAM)?.trim().toLowerCase()
+    this.requestedGame = this.games.find((game) => requested && [game.key, game.label.toLowerCase()].includes(requested))
+    this.game =
+      this.requestedGame ??
+      this.games.find((game) => game.key === this.saved.game) ??
+      this.games.find((game) => game.key === "innsbruck")
+    this.buildGameList()
+  }
+
+  path(parent, d, className) {
+    const element = document.createElementNS(SVG_NS, "path")
+    element.setAttribute("d", d)
+    element.setAttribute("class", className)
+    return parent.appendChild(element)
+  }
+
+  // Lines arrive as flat [x0, y0, x1, y1, …] arrays.
+  pathData(line) {
+    let d = `M${line[0]} ${line[1]}`
+    for (let i = 2; i < line.length; i += 2) d += `L${line[i]} ${line[i + 1]}`
+    return d
+  }
+
+  boundsOf(lines) {
+    const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
+    for (const line of lines) {
+      for (let i = 0; i < line.length; i += 2) {
+        bounds.minX = Math.min(bounds.minX, line[i])
+        bounds.maxX = Math.max(bounds.maxX, line[i])
+        bounds.minY = Math.min(bounds.minY, line[i + 1])
+        bounds.maxY = Math.max(bounds.maxY, line[i + 1])
+      }
+    }
+    return bounds
+  }
+
+  union(boundsList) {
+    return boundsList.reduce((all, b) => ({
+      minX: Math.min(all.minX, b.minX), minY: Math.min(all.minY, b.minY),
+      maxX: Math.max(all.maxX, b.maxX), maxY: Math.max(all.maxY, b.maxY)
+    }), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity })
+  }
+
+  // ---- Games --------------------------------------------------------------
+
+  // Three combined games plus one per quarter.
+  buildGames() {
+    const indexes = (group) => this.zones.flatMap((zone, index) => (!group || zone.group === group ? [index] : []))
+    const combined = [
+      { key: "alles", label: "Alles", note: "Innsbruck und Umgebung", zones: indexes() },
+      { key: "innsbruck", label: "Ganz Innsbruck", note: "Alle Stadtteile", zones: indexes("Innsbruck") },
+      { key: "umgebung", label: "Umgebung", note: "Dörfer und Nachbargemeinden", zones: indexes("Umgebung") }
+    ]
+    const single = this.zones
+      .map((zone, index) => ({ key: `viertel:${zone.name}`, label: zone.name, group: zone.group, zones: [index] }))
+      .sort((a, b) => a.label.localeCompare(b.label, "de"))
+    return [...combined, ...single]
+  }
+
+  // The menu: three big cards for the combined games, then every quarter.
+  buildGameList() {
+    const container = this.gamesTarget
+    container.replaceChildren()
+
+    const cards = document.createElement("div")
+    cards.className = "grid gap-3 sm:grid-cols-3"
+    for (const game of this.games.filter((game) => !game.group)) {
+      cards.appendChild(this.gameButton(game, "flex cursor-pointer flex-col rounded-xl border-2 border-gray-200 p-4 text-left hover:border-gray-900", "text-xl font-extrabold"))
+    }
+    container.appendChild(cards)
+
+    for (const group of [...new Set(this.zones.map((zone) => zone.group))]) {
+      const heading = document.createElement("h3")
+      heading.className = "mt-5 mb-2 text-xs font-bold tracking-widest text-gray-500 uppercase"
+      heading.textContent = `Ein Viertel · ${group}`
+      const grid = document.createElement("div")
+      grid.className = "grid grid-cols-2 gap-2 sm:grid-cols-3"
+      for (const game of this.games.filter((game) => game.group === group)) {
+        grid.appendChild(this.gameButton(game, "flex cursor-pointer items-baseline justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-gray-900", "font-semibold"))
+      }
+      container.append(heading, grid)
+    }
+  }
+
+  gameButton(game, className, labelClass) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = className
+    button.dataset.game = game.key
+    button.dataset.action = "street-game#chooseGame"
+    const label = document.createElement("span")
+    label.className = labelClass
+    label.textContent = game.label
+    button.appendChild(label)
+    if (game.note) {
+      const note = document.createElement("span")
+      note.className = "text-sm text-gray-500"
+      note.textContent = game.note
+      button.appendChild(note)
+    }
+    const names = new Set(this.streets.filter((street) => street.zones.some((zone) => game.zones.includes(zone))).map((street) => street.name))
+    game.total = names.size
+    const count = document.createElement("span")
+    count.className = game.note ? "mt-auto pt-3 text-sm font-semibold tabular-nums text-gray-700" : "shrink-0 text-xs whitespace-nowrap tabular-nums text-gray-500"
+    count.dataset.role = "count"
+    button.appendChild(count)
+    return button
+  }
+
+  chooseGame(event) {
+    this.game = this.games.find((game) => game.key === event.currentTarget.dataset.game)
+    this.mode = "quiz"
+    this.kind = this.saved.kind
+    this.save()
+    this.closeMenu()
+    this.startGame()
+  }
+
+  // Browse the whole map without playing.
+  explore() {
+    this.mode = "explore"
+    this.closeMenu()
+    this.startGame()
+  }
+
+  openMenu() {
+    this.saved.kind = this.kind
+    this.refreshGameList()
+    this.menuTarget.classList.remove("hidden")
+    this.menuTarget.classList.add("flex")
+  }
+
+  closeMenu() {
+    this.menuTarget.classList.add("hidden")
+    this.menuTarget.classList.remove("flex")
+  }
+
+  // A click on the dimmed area around the menu closes it.
+  backdropClose(event) {
+    if (event.target === event.currentTarget) this.closeMenu()
+  }
+
+  // Marks the game being played and shows each game's record.
+  refreshGameList() {
+    const practising = this.saved.kind === "ueben"
+    for (const button of this.gamesTarget.querySelectorAll("button")) {
+      const game = this.games.find((candidate) => candidate.key === button.dataset.game)
+      const on = this.mode === "quiz" && game === this.game && this.kind === this.saved.kind
+      button.classList.toggle("border-gray-900", on)
+      button.classList.toggle("bg-amber-50", on)
+      button.setAttribute("aria-pressed", on)
+      const count = button.querySelector("[data-role=count]")
+      const best = this.bestFor(game, this.saved.kind)
+      if (practising) {
+        count.textContent = game.note ? `Beste Serie ${best} · ${game.total} Straßen` : `${best} · ${game.total}`
+        count.title = `Beste Serie ${best}, ${game.total} Straßen`
+      } else {
+        count.textContent = game.note ? `Rekord ${best} von ${game.total}` : `${best}/${game.total}`
+        count.title = `Rekord ${best} von ${game.total} Straßen`
+      }
+    }
+    for (const button of this.kindButtonTargets) {
+      const on = button.dataset.kind === this.saved.kind
+      button.classList.toggle("bg-gray-900", on)
+      button.classList.toggle("text-white", on)
+      button.setAttribute("aria-pressed", on)
+    }
+    this.rulesTarget.textContent = practising
+      ? "Üben ohne Ende: Ein Fehler setzt nur die Serie zurück. Wie lang wird deine Serie?"
+      : "Drei Fehler, dann ist das Spiel vorbei – wie viele Straßen schaffst du?"
+    this.selectionLabelTarget.textContent = this.mode === "quiz" ? `${this.game.label}${this.practice ? " · Üben" : ""}` : "Erkunden"
+  }
+
+  resetRecords() {
+    if (!window.confirm("Alle Rekorde wirklich zurücksetzen?")) return
+    this.saved.scores = {}
+    this.saved.streaks = {}
+    this.save()
+    this.refreshGameList()
+    this.updateStats()
+  }
+
+  // ---- Playing -----------------------------------------------------------
+
+  restart() {
+    this.startGame()
+  }
+
+  startGame({ keepView = false } = {}) {
+    this.clearTimers()
+    this.hideTooltip()
+    this.hideOverlay()
+    this.current = null
+    this.locked = false
+    this.lives = LIVES
+    this.hints = this.practice ? Infinity : HINTS
+    this.found = new Set()
+    this.score = 0
+    this.asked = 0
+    this.streak = 0
+    this.bestStreak = 0
+    // Exploring always covers the whole map.
+    this.selection = new Set(this.mode === "quiz" ? this.game.zones : this.zones.keys())
+    this.statsTarget.classList.toggle("invisible", this.mode !== "quiz")
+    this.livesBoxTarget.classList.toggle("hidden", this.practice)
+    this.bestLabelTarget.textContent = this.practice ? "Beste Serie" : "Rekord"
+
+    // Streets sharing a name (a Dorfstraße in two villages) are one question;
+    // clicking any of them is right.
+    this.questions = new Map()
+    for (const street of this.streets) {
+      street.done = false
+      for (const part of street.parts) {
+        part.active = this.selection.has(part.zone)
+        part.element.setAttribute("class", ["sg-street", street.major && "sg-major", !part.active && "sg-off"].filter(Boolean).join(" "))
+      }
+      const activeParts = street.parts.filter((part) => part.active)
+      street.active = activeParts.length > 0
+      // Zooming to a street means zooming to the stretch that is in play.
+      street.bounds = this.union((street.active ? activeParts : street.parts).map((part) => part.bounds))
+      street.element.setAttribute("class", this.groupClass(street))
+      if (!street.active) continue
+      if (!this.questions.has(street.name)) this.questions.set(street.name, [])
+      this.questions.get(street.name).push(street)
+    }
+    // Active streets are painted above the greyed-out ones.
+    for (const street of this.streets) if (street.active) this.streetLayer.appendChild(street.element)
+
+    this.zones.forEach((zone, index) => {
+      const off = !this.selection.has(index)
+      zone.element.setAttribute("class", off ? "sg-zone sg-off" : "sg-zone")
+      zone.labelElement.setAttribute("class", off ? "sg-label sg-off" : "sg-label")
+    })
+
+    this.total = this.questions.size
+    this.queue = this.shuffle([...this.questions.keys()])
+    this.refreshGameList()
+    this.updateStats()
+    if (!keepView || !this.view) this.fitSelection()
+
+    if (this.mode === "explore") {
+      this.showButtons()
+      this.ask("Erkunden", "Welche Straße?")
+      this.say("Tippe eine Straße an, um ihren Namen zu sehen.")
+    } else {
+      this.nextQuestion()
+    }
+  }
+
+  groupClass(street, state) {
+    return ["sg-group", street.done && "sg-done", state].filter(Boolean).join(" ")
+  }
+
+  shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[list[i], list[j]] = [list[j], list[i]]
+    }
+    return list
+  }
+
+  nextQuestion() {
+    this.clearTimers()
+    this.clearMarks()
+    this.locked = false
+
+    if (this.lives <= 0) return this.finish(false)
+    let name = this.queue.shift()
+    if (name === undefined) {
+      if (!this.practice) return this.finish(true)
+      // Practising never ends: once through, everything is asked again.
+      for (const street of this.streets) street.done = false
+      this.clearMarks()
+      this.found.clear()
+      this.queue = this.shuffle([...this.questions.keys()])
+      name = this.queue.shift()
+    }
+
+    this.current = { name, streets: this.questions.get(name), revealed: false }
+    this.ask("Wo ist", name)
+    this.say("")
+    this.hintButtonTarget.textContent = this.practice ? "Tipp" : `Tipp (${this.hints})`
+    this.showButtons(this.hints > 0 && "hint", "skip")
+  }
+
+  // Removes highlights left over from the previous question.
+  clearMarks() {
+    for (const street of this.streets) street.element.setAttribute("class", this.groupClass(street))
+    for (const zone of this.zones) zone.element.classList.remove("sg-hint")
+  }
+
+  showButtons(...names) {
+    for (const name of ["hint", "skip", "next", "restart"]) {
+      this[`${name}ButtonTarget`].classList.toggle("hidden", !names.includes(name))
+    }
+  }
+
+  answer(street, point) {
+    const question = this.current
+    if (!question || this.locked) return
+
+    if (street.name === question.name) return question.revealed ? this.advance() : this.correct()
+    if (question.revealed) return
+
+    this.flash(street, "sg-wrong")
+    this.showTooltip(street.name, point, 1600)
+    this.loseLife(`Das war: ${street.name}.`)
+  }
+
+  correct() {
+    const question = this.current
+    this.locked = true
+    this.hideTooltip()
+    this.score += 1
+    this.asked += 1
+    this.streak += 1
+    this.bestStreak = Math.max(this.bestStreak, this.streak)
+    this.found.add(question.name)
+    question.streets.forEach((street) => { street.done = true })
+    if (this.practice && this.streak > this.bestFor(this.game)) {
+      this.saved.streaks[this.game.key] = this.streak
+      this.save()
+    }
+
+    this.say(this.streak > 1 ? `Richtig! ${this.streak} in Folge.` : "Richtig!", "good")
+    this.pop(this.scoreTarget)
+    this.clearMarks()
+    question.streets.forEach((street) => this.raise(street, "sg-right"))
+    this.showButtons()
+    this.updateStats()
+    this.later(() => this.nextQuestion(), 800)
+  }
+
+  // Zooms to a stretch of map that contains the street, off-centre so the
+  // middle of the screen does not give it away.
+  hint() {
+    const question = this.current
+    if (!question || question.revealed || this.locked || this.hints <= 0) return
+    this.hints -= 1
+
+    const bounds = this.union(question.streets.map((street) => street.bounds))
+    const side = Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) * 2.5 + 500
+    const centerX = (bounds.minX + bounds.maxX) / 2 + (Math.random() - 0.5) * side * 0.5
+    const centerY = (bounds.minY + bounds.maxY) / 2 + (Math.random() - 0.5) * side * 0.5
+    this.fit({ minX: centerX - side / 2, maxX: centerX + side / 2, minY: centerY - side / 2, maxY: centerY + side / 2 }, 0)
+
+    const zoneIndexes = [...new Set(question.streets.flatMap((street) => street.parts.filter((part) => part.active).map((part) => part.zone)))]
+    zoneIndexes.forEach((index) => this.zones[index].element.classList.add("sg-hint"))
+    const where = this.game.zones.length > 1 ? ` in ${this.sentenceList(zoneIndexes.map((index) => this.zones[index].name))}` : ""
+    this.say(`Sie liegt im gezeigten Ausschnitt${where}.`)
+    this.hintButtonTarget.classList.add("hidden")
+  }
+
+  sentenceList(names) {
+    if (names.length < 2) return names.join("")
+    return `${names.slice(0, -1).join(", ")} oder ${names.at(-1)}`
+  }
+
+  // Giving up on a street costs a life just like a wrong click.
+  skip() {
+    if (!this.current || this.current.revealed || this.locked) return
+    this.loseLife("")
+  }
+
+  // Takes a life and shows where the street would have been. The game only
+  // ends on "Weiter", so the last answer can still be looked at.
+  loseLife(prefix) {
+    const question = this.current
+    question.revealed = true
+    const lost = this.streak
+    this.asked += 1
+    this.streak = 0
+    question.streets.forEach((street) => this.raise(street, "sg-target"))
+    if (this.practice) {
+      // The missed street is asked again a few questions later.
+      const position = Math.min(this.queue.length, 3 + Math.floor(Math.random() * 5))
+      this.queue.splice(position, 0, question.name)
+    } else {
+      this.lives -= 1
+    }
+
+    let left = this.lives === 0 ? "Kein Leben mehr." : `Noch ${this.lives} Leben.`
+    if (this.practice) left = lost > 1 ? `Serie von ${lost} beendet.` : ""
+    this.say(`${prefix} ${question.name} ist markiert. ${left}`.trim(), "bad")
+    this.pop(this.practice ? this.streakTarget : this.livesTarget)
+    this.nextButtonTarget.textContent = this.lives === 0 ? "Ergebnis" : "Weiter"
+    this.showButtons("next")
+    this.updateStats()
+
+    // Show the street with some surroundings so its position sinks in.
+    const bounds = this.union(question.streets.map((street) => street.bounds))
+    const visible = bounds.minX >= this.view.x && bounds.maxX <= this.view.x + this.view.w &&
+      bounds.minY >= this.view.y && bounds.maxY <= this.view.y + this.view.h
+    if (!visible) this.fit(bounds, 0.6)
+  }
+
+  // "Weiter" after a miss.
+  advance() {
+    if (!this.current?.revealed || this.locked) return
+    this.nextQuestion()
+  }
+
+  finish(completed) {
+    this.current = null
+    this.clearMarks()
+    this.hideTooltip()
+
+    const previous = this.bestFor(this.game)
+    const record = this.score > previous
+    if (record) {
+      this.saved.scores[this.game.key] = this.score
+      this.save()
+      this.refreshGameList()
+    }
+
+    const streets = `${this.score} ${this.score === 1 ? "Straße" : "Straßen"}`
+    const label = completed ? (this.lives === LIVES ? "Fehlerfrei durchgespielt" : "Alle Straßen geschafft") : "Spiel vorbei"
+    const text = record ? `Neuer Rekord für ${this.game.label}!` : `Rekord für ${this.game.label}: ${previous}`
+    this.ask(label, `${streets} gefunden`)
+    this.say(`${text} Längste Serie: ${this.bestStreak}.`, record ? "good" : "neutral")
+    this.showButtons("restart")
+    this.updateStats()
+
+    this.overlayLabelTarget.textContent = label
+    this.overlayScoreTarget.textContent = this.score
+    this.overlayTextTarget.textContent = `von ${this.total} Straßen · ${text}`
+    this.overlayTarget.classList.remove("hidden")
+    this.overlayTarget.classList.add("flex")
+  }
+
+  hideOverlay() {
+    this.overlayTarget.classList.add("hidden")
+    this.overlayTarget.classList.remove("flex")
+  }
+
+  updateStats() {
+    this.scoreTarget.textContent = this.score
+    this.streakTarget.textContent = this.streak
+    this.bestTarget.textContent = Math.max(this.practice ? this.streak : this.score, this.bestFor(this.game))
+    const progress = this.practice ? this.found.size : this.asked
+    this.barTarget.style.width = `${this.total ? (progress / this.total) * 100 : 0}%`
+
+    this.livesTarget.replaceChildren(...Array.from({ length: LIVES }, (_, index) => {
+      const heart = document.createElement("span")
+      heart.className = index < this.lives ? "text-red-500" : "text-gray-600"
+      heart.textContent = "♥"
+      return heart
+    }))
+    this.livesTarget.setAttribute("aria-label", `${this.lives} von ${LIVES} Leben`)
+  }
+
+  // The question: a small label over the big street name.
+  ask(label, text) {
+    this.promptLabelTarget.textContent = label
+    this.promptTarget.textContent = text
+  }
+
+  // The line under the question, coloured by how the last click went; a
+  // right or wrong answer also flashes the whole game bar.
+  say(text, tone = "neutral") {
+    const feedback = this.feedbackTarget
+    feedback.textContent = text
+    feedback.classList.toggle("text-emerald-400", tone === "good")
+    feedback.classList.toggle("text-red-400", tone === "bad")
+    feedback.classList.toggle("text-gray-300", tone === "neutral")
+    if (tone !== "neutral") this.pop(this.bandTarget, tone === "good" ? "sg-flash-good" : "sg-flash-bad")
+  }
+
+  // Restarts a one-shot CSS animation on an element.
+  pop(element, className = "sg-pop") {
+    element.classList.remove("sg-pop", "sg-flash-good", "sg-flash-bad")
+    void element.offsetWidth
+    element.classList.add(className)
+  }
+
+  // ---- Highlights --------------------------------------------------------
+
+  raise(street, className) {
+    street.element.setAttribute("class", this.groupClass(street, className))
+    this.streetLayer.appendChild(street.element)
+  }
+
+  flash(street, className) {
+    this.raise(street, className)
+    this.later(() => street.element.classList.remove(className), 1600)
+  }
+
+  later(callback, delay) {
+    this.timers.push(setTimeout(callback, delay))
+  }
+
+  clearTimers() {
+    this.timers.forEach(clearTimeout)
+    this.timers = []
+  }
+
+  showTooltip(text, point, duration) {
+    const rect = this.svgTarget.getBoundingClientRect()
+    const tooltip = this.tooltipTarget
+    tooltip.textContent = text
+    tooltip.style.left = `${((point.x - this.view.x) / this.view.w) * rect.width}px`
+    tooltip.style.top = `${((point.y - this.view.y) / this.view.h) * rect.height - 10}px`
+    tooltip.classList.remove("hidden")
+    clearTimeout(this.tooltipTimer)
+    if (duration) this.tooltipTimer = setTimeout(() => this.hideTooltip(), duration)
+  }
+
+  hideTooltip() {
+    clearTimeout(this.tooltipTimer)
+    this.tooltipTarget.classList.add("hidden")
+  }
+
+  setHover(street) {
+    if (this.hovered === street) return
+    this.hovered?.element.classList.remove("sg-hover")
+    this.hovered = street
+    if (street) {
+      street.element.classList.add("sg-hover")
+      this.streetLayer.appendChild(street.element)
+    }
+  }
+
+  // ---- View: pan and zoom ------------------------------------------------
+
+  bindMap() {
+    const svg = this.svgTarget
+    svg.addEventListener("pointerdown", (event) => this.pointerDown(event))
+    svg.addEventListener("pointermove", (event) => this.pointerMove(event))
+    svg.addEventListener("pointerup", (event) => this.pointerUp(event))
+    svg.addEventListener("pointercancel", (event) => this.pointers.delete(event.pointerId))
+    svg.addEventListener("pointerleave", () => { if (this.mode === "quiz") this.setHover(null) })
+    svg.addEventListener("wheel", (event) => {
+      event.preventDefault()
+      this.zoomAt(Math.exp(event.deltaY * 0.0015), this.toMap(event))
+    }, { passive: false })
+
+    // Keep the same map centre and scale when the element changes size.
+    this.resizeObserver = new ResizeObserver(() => { if (this.view) this.setView(this.view.x + this.view.w / 2, this.view.y + this.view.h / 2, this.view.w) })
+    this.resizeObserver.observe(svg)
+  }
+
+  // The viewBox always has the element's aspect ratio, so one number (map
+  // units per pixel) converts between screen and map everywhere.
+  setView(centerX, centerY, width) {
+    const rect = this.svgTarget.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const w = Math.min(Math.max(width, MIN_VIEW_WIDTH), this.mapWidth * 2)
+    const h = (w * rect.height) / rect.width
+    const cx = Math.min(Math.max(centerX, 0), this.mapWidth)
+    const cy = Math.min(Math.max(centerY, 0), this.mapHeight)
+    this.view = { x: cx - w / 2, y: cy - h / 2, w, h }
+    this.scale = w / rect.width
+    this.svgTarget.setAttribute("viewBox", `${this.view.x} ${this.view.y} ${w} ${h}`)
+    // Labels keep a constant on-screen size.
+    this.labelLayer.setAttribute("font-size", 12 * this.scale)
+    this.labelLayer.setAttribute("stroke-width", 3 * this.scale)
+  }
+
+  fit(bounds, padding = 0.08) {
+    const rect = this.svgTarget.getBoundingClientRect()
+    if (!rect.width || !rect.height || !Number.isFinite(bounds.minX)) return
+    const boxWidth = Math.max(bounds.maxX - bounds.minX, 1)
+    const boxHeight = Math.max(bounds.maxY - bounds.minY, 1)
+    const width = Math.max(boxWidth, (boxHeight * rect.width) / rect.height) * (1 + 2 * padding)
+    this.setView((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, Math.max(width, 600))
+  }
+
+  fitSelection() {
+    const active = this.streets.filter((street) => street.active)
+    this.fit(this.union((active.length ? active : this.streets).map((street) => street.bounds)))
+  }
+
+  zoomAt(factor, point) {
+    const width = Math.min(Math.max(this.view.w * factor, MIN_VIEW_WIDTH), this.mapWidth * 2)
+    const ratio = width / this.view.w
+    const centerX = point.x + (this.view.x + this.view.w / 2 - point.x) * ratio
+    const centerY = point.y + (this.view.y + this.view.h / 2 - point.y) * ratio
+    this.setView(centerX, centerY, width)
+    this.hideTooltip()
+  }
+
+  zoomIn() {
+    this.zoomAt(0.6, { x: this.view.x + this.view.w / 2, y: this.view.y + this.view.h / 2 })
+  }
+
+  zoomOut() {
+    this.zoomAt(1 / 0.6, { x: this.view.x + this.view.w / 2, y: this.view.y + this.view.h / 2 })
+  }
+
+  toMap(event) {
+    const rect = this.svgTarget.getBoundingClientRect()
+    return {
+      x: this.view.x + (event.clientX - rect.left) * this.scale,
+      y: this.view.y + (event.clientY - rect.top) * this.scale
+    }
+  }
+
+  pointerDown(event) {
+    this.svgTarget.setPointerCapture(event.pointerId)
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    // A press only counts as a click if it stays put and stays single-finger.
+    this.dragged = this.pointers.size > 1
+    this.travel = 0
+  }
+
+  pointerMove(event) {
+    const previous = this.pointers.get(event.pointerId)
+    if (!previous) {
+      if (event.pointerType === "mouse") this.hover(event)
+      return
+    }
+
+    const before = [...this.pointers.values()].map((p) => ({ ...p }))
+    previous.x = event.clientX
+    previous.y = event.clientY
+    const after = [...this.pointers.values()]
+
+    const middle = (points) => ({
+      x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+      y: points.reduce((sum, p) => sum + p.y, 0) / points.length
+    })
+    const from = middle(before)
+    const to = middle(after)
+    this.travel += Math.hypot(to.x - from.x, to.y - from.y)
+    if (this.travel > 6) this.dragged = true
+    if (!this.dragged) return
+
+    let width = this.view.w
+    if (after.length === 2) {
+      const spread = (points) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+      if (spread(after) > 0) width = this.view.w * (spread(before) / spread(after))
+    }
+    // Keep the map point under the fingers' midpoint fixed while it moves.
+    const rect = this.svgTarget.getBoundingClientRect()
+    const anchor = { x: this.view.x + (from.x - rect.left) * this.scale, y: this.view.y + (from.y - rect.top) * this.scale }
+    width = Math.min(Math.max(width, MIN_VIEW_WIDTH), this.mapWidth * 2)
+    const scale = width / rect.width
+    const height = (width * rect.height) / rect.width
+    this.setView(anchor.x - (to.x - rect.left) * scale + width / 2, anchor.y - (to.y - rect.top) * scale + height / 2, width)
+    this.hideTooltip()
+  }
+
+  pointerUp(event) {
+    if (!this.pointers.delete(event.pointerId)) return
+    if (this.dragged || this.pointers.size > 0) return
+
+    const point = this.toMap(event)
+    const street = this.nearest(point, TOLERANCE[event.pointerType] ?? TOLERANCE.mouse)
+    if (!street) return this.hideTooltip()
+
+    if (this.mode === "explore") {
+      this.setHover(street)
+      this.showTooltip(street.name, point)
+      const zones = street.zones.map((index) => this.zones[index].name).join(", ")
+      this.ask("Das ist", street.name)
+      this.say(zones)
+    } else {
+      this.setHover(null)
+      this.answer(street, point)
+    }
+  }
+
+  hover(event) {
+    if (this.hoverFrame) return
+    this.hoverFrame = requestAnimationFrame(() => {
+      this.hoverFrame = null
+      const point = this.toMap(event)
+      const street = this.nearest(point, TOLERANCE.mouse)
+      this.setHover(street)
+      this.svgTarget.style.cursor = street ? "pointer" : "grab"
+      if (this.mode !== "explore") return
+      street ? this.showTooltip(street.name, point) : this.hideTooltip()
+    })
+  }
+
+  // The active street closest to a map point, within a pixel tolerance.
+  nearest(point, pixels) {
+    const reach = pixels * this.scale
+    let best = null
+    let bestDistance = reach * reach
+    for (const street of this.streets) {
+      if (!street.active) continue
+      for (const part of street.parts) {
+        if (!part.active) continue
+        const b = part.bounds
+        if (point.x < b.minX - reach || point.x > b.maxX + reach || point.y < b.minY - reach || point.y > b.maxY + reach) continue
+        for (const line of part.lines) {
+          for (let i = 0; i + 3 < line.length; i += 2) {
+            const distance = this.squaredDistance(point, line[i], line[i + 1], line[i + 2], line[i + 3])
+            if (distance < bestDistance) {
+              bestDistance = distance
+              best = street
+            }
+          }
+        }
+      }
+    }
+    return best
+  }
+
+  squaredDistance(point, ax, ay, bx, by) {
+    const dx = bx - ax
+    const dy = by - ay
+    const length = dx * dx + dy * dy
+    const t = length === 0 ? 0 : Math.min(1, Math.max(0, ((point.x - ax) * dx + (point.y - ay) * dy) / length))
+    const x = point.x - ax - t * dx
+    const y = point.y - ay - t * dy
+    return x * x + y * y
+  }
+}

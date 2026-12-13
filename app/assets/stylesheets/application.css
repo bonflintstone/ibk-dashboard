@@ -17,3 +17,142 @@
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Street game (/street-game): the map is one SVG whose strokes keep their
+   on-screen width while zooming. */
+.sg-zone {
+  fill: hsl(var(--sg-hue) 55% 93%);
+  stroke: #fff;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.sg-zone.sg-off {
+  fill: #f3f4f6;
+}
+.sg-zone.sg-hint {
+  fill: hsl(var(--sg-hue) 80% 82%);
+  stroke: #f59e0b;
+  stroke-width: 3;
+}
+.sg-city {
+  fill: none;
+  stroke: #9ca3af;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+}
+.sg-water {
+  fill: none;
+  stroke: #93c5fd;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sg-street {
+  fill: none;
+  stroke: #4b5563;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* Unnamed roads joining the streets: context only. */
+.sg-link {
+  fill: none;
+  stroke: #9ca3af;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.sg-street.sg-major {
+  stroke-width: 4;
+}
+/* Parts of a street outside the selected quarters: drawn, but not in play. */
+.sg-street.sg-off {
+  stroke: #d1d5db;
+}
+/* State sits on the street's group and only shows on the parts in play. */
+.sg-done > .sg-street:not(.sg-off) {
+  stroke: #16a34a;
+}
+.sg-hover > .sg-street:not(.sg-off) {
+  stroke: #2563eb;
+  stroke-width: 6.5;
+}
+.sg-wrong > .sg-street:not(.sg-off) {
+  stroke: #dc2626;
+  stroke-width: 7;
+}
+.sg-right > .sg-street:not(.sg-off) {
+  stroke: #16a34a;
+  stroke-width: 8;
+}
+.sg-target > .sg-street:not(.sg-off) {
+  stroke: #f59e0b;
+  stroke-width: 8;
+  animation: sg-pulse 0.9s ease-in-out infinite alternate;
+}
+@keyframes sg-pulse {
+  to {
+    stroke: #b45309;
+    stroke-width: 12;
+  }
+}
+/* The rest of a highlighted street, outside the selected quarters: the same
+   colour, paler and thinner, so the street reads as one. */
+.sg-hover > .sg-street.sg-off {
+  stroke: #93c5fd;
+  stroke-width: 4;
+}
+.sg-wrong > .sg-street.sg-off {
+  stroke: #fca5a5;
+  stroke-width: 4.5;
+}
+.sg-right > .sg-street.sg-off {
+  stroke: #86efac;
+  stroke-width: 5;
+}
+.sg-target > .sg-street.sg-off {
+  stroke: #fcd34d;
+  stroke-width: 5;
+}
+.sg-label {
+  fill: #6b7280;
+  font-weight: 600;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: rgb(255 255 255 / 0.85);
+  stroke-linejoin: round;
+  pointer-events: none;
+  user-select: none;
+}
+.sg-label.sg-off {
+  fill: #c0c4cc;
+}
+
+/* One-shot reactions of the game bar to an answer. */
+.sg-pop {
+  animation: sg-pop 0.35s ease-out;
+}
+@keyframes sg-pop {
+  40% {
+    transform: scale(1.35);
+  }
+}
+.sg-flash-good {
+  animation: sg-flash-good 0.7s ease-out;
+}
+.sg-flash-bad {
+  animation: sg-flash-bad 0.7s ease-out;
+}
+@keyframes sg-flash-good {
+  from {
+    background-color: #047857;
+  }
+}
+@keyframes sg-flash-bad {
+  from {
+    background-color: #b91c1c;
+  }
+}

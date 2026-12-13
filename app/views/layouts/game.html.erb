@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <title><%= content_for(:title) || "Ibk Dashboard" %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <%# Unlinked on purpose, so keep it out of search results too. %>
+    <meta name="robots" content="noindex">
+    <%= csp_meta_tag %>
+    <link rel="apple-touch-icon" href="/icon.png">
+    <%= favicon_link_tag asset_path("favicon.png") %>
+    <%= stylesheet_link_tag "tailwind", "data-turbo-track": "reload" %>
+    <%= stylesheet_link_tag "application", "data-turbo-track": "reload" %>
+    <%= javascript_importmap_tags %>
+  </head>
+
+  <body class="overflow-hidden bg-gray-50 text-gray-900">
+    <%= yield %>
+  </body>
+</html>

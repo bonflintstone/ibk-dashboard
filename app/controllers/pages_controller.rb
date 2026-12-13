@@ -4,4 +4,8 @@ class PagesController < ApplicationController
 
   def privacy
   end
+
+  def street_game
+    render layout: "game"
+  end
 end
