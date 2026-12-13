@@ -35,7 +35,9 @@ RUN apt-get update -qq && \
 
 # Install application gems
 COPY Gemfile Gemfile.lock ./
-RUN bundle install && \
+# Few parallel downloads and more retries: under emulation on Docker Desktop,
+# name lookups for rubygems.org fail when many gems are fetched at once.
+RUN BUNDLE_JOBS=2 BUNDLE_RETRY=6 bundle install && \
     rm -rf ~/.bundle/ "${BUNDLE_PATH}"/ruby/*/cache "${BUNDLE_PATH}"/ruby/*/bundler/gems/*/.git && \
     bundle exec bootsnap precompile -j 1 --gemfile
 
