@@ -3,7 +3,7 @@
 # three lives. Practising is not ranked. Scores are reported by the browser
 # and taken on trust.
 class StreetGameScore < ApplicationRecord
-  COMBINED_GAMES = %w[alles innsbruck umgebung].freeze
+  COMBINED_GAMES = %w[alles innsbruck innsbruck-lang innsbruck-nord innsbruck-ost innsbruck-sued innsbruck-west umgebung].freeze
   DATA_FILE = Rails.public_path.join("data/street_game.json")
   TOP = 10
 
@@ -15,7 +15,7 @@ class StreetGameScore < ApplicationRecord
 
   scope :board, ->(game) { where(game:).order(score: :desc, updated_at: :asc) }
 
-  # The games the map data offers: three combined ones and one per quarter.
+  # The games the map data offers: the combined ones and one per quarter.
   def self.games
     @games ||= COMBINED_GAMES + JSON.parse(DATA_FILE.read).fetch("zones").map { |zone| "viertel:#{zone.fetch("name")}" }
   end

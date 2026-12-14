@@ -13,6 +13,15 @@ const TOLERANCE = { mouse: 12, touch: 24, pen: 16 }
 const MIN_VIEW_WIDTH = 250
 // Two same-named streets whose ends are this close (in metres) are one street.
 const MEETING_DISTANCE = 40
+// "Lange Straßen" only asks for streets at least this long, in metres.
+const LONG_STREET = 500
+// The city in four parts of roughly 120 to 170 streets each.
+const CITY_PARTS = [
+  { key: "innsbruck-nord", label: "Innsbruck Nord", quarters: ["Hötting", "Hungerburg", "Mariahilf", "Sankt Nikolaus", "Saggen", "Mühlau", "Olympisches Dorf"] },
+  { key: "innsbruck-ost", label: "Innsbruck Ost", quarters: ["Pradl", "Reichenau", "Amras", "Gewerbegebiet Roßau"] },
+  { key: "innsbruck-sued", label: "Innsbruck Süd", quarters: ["Innenstadt", "Dreiheiligen", "Wilten"] },
+  { key: "innsbruck-west", label: "Innsbruck West", quarters: ["Hötting West", "Höttinger Au", "Sieglanger/Mentlberg"] }
+]
 
 // ?spiel=Wilten (or alles, innsbruck, umgebung) opens that game directly.
 const GAME_PARAM = "spiel"
@@ -25,7 +34,9 @@ const GAME_PARAM = "spiel"
 // than through DOM events: at city scale the lines sit closer together than
 // a finger is wide, so "the path under the pointer" would be a lottery.
 //
-// A game covers one quarter, the whole city, the surroundings or everything.
+// A game covers one quarter, a quarter of the city (north, east, south,
+// west), the whole city, only its long streets, the surroundings or
+// everything.
 // Streets are cut at quarter borders, so only the stretch of a street inside
 // the game's area is in play; the rest is greyed out.
 //
@@ -210,6 +221,15 @@ export default class extends Controller {
         }
       }
     }
+    // A street's length is that of the whole street, across every border.
+    const lengthOf = (line) => {
+      let length = 0
+      for (let i = 2; i < line.length; i += 2) length += Math.hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1])
+      return length
+    }
+    for (const street of this.streets) {
+      street.length = street.whole.reduce((sum, piece) => sum + piece.parts.reduce((all, part) => all + part.lines.reduce((total, line) => total + lengthOf(line), 0), 0), 0)
+    }
   }
 
   path(parent, d, className) {
@@ -248,31 +268,53 @@ export default class extends Controller {
 
   // ---- Games --------------------------------------------------------------
 
-  // Three combined games plus one per quarter.
+  // Four combined games, the city in four parts, plus one game per quarter.
   buildGames() {
     const indexes = (group) => this.zones.flatMap((zone, index) => (!group || zone.group === group ? [index] : []))
     const combined = [
       { key: "alles", label: "Alles", note: "Innsbruck und Umgebung", zones: indexes() },
       { key: "innsbruck", label: "Ganz Innsbruck", note: "Alle Stadtteile", zones: indexes("Innsbruck") },
+      { key: "innsbruck-lang", label: "Innsbruck – lange Straßen", note: `Nur Straßen ab ${LONG_STREET} m Länge`, zones: indexes("Innsbruck"), minLength: LONG_STREET },
       { key: "umgebung", label: "Umgebung", note: "Dörfer und Nachbargemeinden", zones: indexes("Umgebung") }
     ]
+    const parts = CITY_PARTS.map(({ key, label, quarters }) => {
+      const zones = this.zones.flatMap((zone, index) => (zone.group === "Innsbruck" && quarters.includes(zone.name) ? [index] : []))
+      return { key, label, part: true, note: zones.map((index) => this.zones[index].name).join(", "), zones }
+    })
     const single = this.zones
       .map((zone, index) => ({ key: `viertel:${zone.name}`, label: zone.name, group: zone.group, zones: [index] }))
       .sort((a, b) => a.label.localeCompare(b.label, "de"))
-    return [...combined, ...single]
+    return [...combined, ...parts, ...single]
   }
 
-  // The menu: three big cards for the combined games, then every quarter.
+  // Whether a part of a street is asked for in a game: it lies in the game's
+  // area and the street is long enough for it.
+  inGame(game, street, part) {
+    return game.zones.includes(part.zone) && street.length >= (game.minLength ?? 0)
+  }
+
+  // The menu: big cards for the combined games, the four parts of the city,
+  // then every quarter.
   buildGameList() {
     const container = this.gamesTarget
     container.replaceChildren()
 
     const cards = document.createElement("div")
-    cards.className = "grid gap-3 sm:grid-cols-3"
-    for (const game of this.games.filter((game) => !game.group)) {
+    cards.className = "grid gap-3 sm:grid-cols-2"
+    for (const game of this.games.filter((game) => !game.group && !game.part)) {
       cards.appendChild(this.gameButton(game, "flex cursor-pointer flex-col rounded-xl border-2 border-gray-200 p-4 text-left hover:border-gray-900", "text-xl font-extrabold"))
     }
     container.appendChild(cards)
+
+    const partsHeading = document.createElement("h3")
+    partsHeading.className = "mt-5 mb-2 text-xs font-bold tracking-widest text-gray-500 uppercase"
+    partsHeading.textContent = "Innsbruck in vier Teilen"
+    const partsGrid = document.createElement("div")
+    partsGrid.className = "grid gap-2 sm:grid-cols-2"
+    for (const game of this.games.filter((game) => game.part)) {
+      partsGrid.appendChild(this.gameButton(game, "flex cursor-pointer flex-col gap-0.5 rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-gray-900", "font-semibold", "text-xs text-gray-500"))
+    }
+    container.append(partsHeading, partsGrid)
 
     for (const group of [...new Set(this.zones.map((zone) => zone.group))]) {
       const heading = document.createElement("h3")
@@ -289,8 +331,8 @@ export default class extends Controller {
 
   // A tile: the area with its number of streets, the player's own best and
   // the leaderboard's record.
-  gameButton(game, className, labelClass) {
-    const names = new Set(this.streets.filter((street) => street.zones.some((zone) => game.zones.includes(zone))).map((street) => street.name))
+  gameButton(game, className, labelClass, noteClass = "text-sm text-gray-500") {
+    const names = new Set(this.streets.filter((street) => street.parts.some((part) => this.inGame(game, street, part))).map((street) => street.name))
     game.total = names.size
 
     const button = document.createElement("button")
@@ -309,12 +351,12 @@ export default class extends Controller {
     button.appendChild(label)
     if (game.note) {
       const note = document.createElement("span")
-      note.className = "text-sm text-gray-500"
+      note.className = noteClass
       note.textContent = game.note
       button.appendChild(note)
     }
     const stats = document.createElement("span")
-    stats.className = game.note ? "mt-auto flex flex-col pt-3 text-sm tabular-nums text-gray-700" : "flex flex-wrap gap-x-3 text-xs tabular-nums text-gray-500"
+    stats.className = game.note && !game.part ? "mt-auto flex flex-col pt-3 text-sm tabular-nums text-gray-700" : "flex flex-wrap gap-x-3 text-xs tabular-nums text-gray-500"
     for (const role of ["own", "record"]) {
       const line = document.createElement("span")
       line.dataset.role = role
@@ -335,6 +377,7 @@ export default class extends Controller {
     this.picked = game
     this.detailTitleTarget.textContent = game.label
     const facts = [`${game.total} Straßen`]
+    if (game.part || game.minLength) facts.unshift(game.note)
     if (this.bestFor(game, "spiel")) facts.push(`Dein Rekord ${this.bestFor(game, "spiel")}`)
     if (this.bestFor(game, "ueben")) facts.push(`Beste Serie beim Üben ${this.bestFor(game, "ueben")}`)
     this.detailNoteTarget.textContent = facts.join(" · ")
@@ -460,7 +503,8 @@ export default class extends Controller {
     for (const street of this.streets) {
       street.done = false
       for (const part of street.parts) {
-        part.active = this.selection.has(part.zone)
+        // Exploring has every street in play; a game may leave some out.
+        part.active = this.mode === "quiz" ? this.inGame(this.game, street, part) : true
         part.element.setAttribute("class", ["sg-street", street.major && "sg-major", !part.active && "sg-off"].filter(Boolean).join(" "))
       }
       const activeParts = street.parts.filter((part) => part.active)
@@ -551,9 +595,10 @@ export default class extends Controller {
     if (street.name === question.name) return question.revealed ? this.advance() : this.correct()
     if (question.revealed) return
 
-    this.flash(street, "sg-wrong")
-    this.showTooltip(street.name, point, 1600)
     this.loseLife(`Das war: ${street.name}.`)
+    // Stays red, on top of the pulsing right street, until the next question.
+    street.whole.forEach((piece) => this.raise(piece, "sg-wrong"))
+    this.showTooltip(street.name, point, 1600)
   }
 
   correct() {
@@ -829,13 +874,6 @@ export default class extends Controller {
   raise(street, className) {
     street.element.setAttribute("class", this.groupClass(street, className))
     this.streetLayer.appendChild(street.element)
-  }
-
-  flash(street, className) {
-    for (const piece of street.whole) {
-      this.raise(piece, className)
-      this.later(() => piece.element.classList.remove(className), 1600)
-    }
   }
 
   later(callback, delay) {

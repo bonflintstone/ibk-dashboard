@@ -28,6 +28,12 @@ RSpec.describe StreetGameScore do
     expect(record(game: "viertel:Wilten")).to be_persisted
   end
 
+  it "accepts the long streets and the four parts of the city as games" do
+    %w[innsbruck-lang innsbruck-nord innsbruck-ost innsbruck-sued innsbruck-west].each do |game|
+      expect(record(game:)).to be_persisted
+    end
+  end
+
   it "rejects unknown games, empty names and impossible scores" do
     expect(record(game: "viertel:Atlantis")).not_to be_persisted
     expect(record(name: "  ")).not_to be_persisted
