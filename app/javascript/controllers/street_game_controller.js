@@ -23,6 +23,31 @@ const CITY_PARTS = [
   { key: "innsbruck-west", label: "Innsbruck West", quarters: ["Hötting West", "Höttinger Au", "Sieglanger/Mentlberg"] }
 ]
 
+// "Plätze" only asks for squares: names ending in Platz or Platzl, or with
+// that as a word of its own (Bozner Platz, DEZ Vorplatz Ost).
+const SQUARE = /platzl?( |$)/i
+// "Zentrum": the inner quarters, and of Wilten only what lies inside the
+// Südring (Holzhammerstraße, Egger-Lienz-Straße, Anton-Melzer-Straße,
+// Graßmayrstraße), those four included.
+const CENTRE_QUARTERS = ["Innenstadt", "Wilten", "Saggen", "Sankt Nikolaus", "Dreiheiligen", "Mariahilf"]
+const CENTRE_WILTEN = new Set([
+  "Adamgasse", "Andreas-Hofer-Straße", "Anton-Melzer-Straße", "Dr.-Karl-von-Grabmayr-Straße", "Edith-Stein-Weg",
+  "Egger-Lienz-Straße", "Franz-Fischer-Straße", "Freisingstraße", "Fritz-Pregl-Straße", "Glasmalereistraße",
+  "Graßmayrstraße", "Haspingerstraße", "Heiliggeiststraße", "Holzhammerstraße", "Hormayrstraße", "Ilse-Brüll-Gasse",
+  "Ing.-Thommen-Straße", "Innerkoflerstraße", "Karmelitergasse", "Leopoldstraße", "Liebeneggstraße", "Lieberstraße",
+  "Lois-Welzenbacher-Platz", "Maria-Ducia-Gasse", "Maximilianstraße", "Mentlgasse", "Michael-Gaismair-Straße",
+  "Müllerstraße", "Neuhauserstraße", "Notburga-Klammer-Gasse", "Olympiastraße", "Pechestraße", "Peter-Mayr-Straße",
+  "Salurner Straße", "Schidlachstraße", "Schöpfstraße", "Sonnenburgplatz", "Sonnenburgstraße", "Speckbacherstraße",
+  "Stafflerstraße", "Sterzinger Straße", "Südbahnstraße", "Templstraße", "Tschamlerstraße", "Wiltener Platzl",
+  "Zollerstraße"
+])
+// The menu's first screen: three kinds of game.
+const CATEGORIES = [
+  { key: "stadt", label: "Die Stadt", note: "Ganz Innsbruck, das Zentrum, nur lange Straßen oder nur Plätze", single: null },
+  { key: "viertel", label: "Stadtteile", note: "Innsbruck in vier Teilen oder ein Viertel allein", single: "Ein Viertel allein" },
+  { key: "umland", label: "Über die Stadt hinaus", note: "Dörfer und Nachbargemeinden – oder gleich alles", single: "Ein Ort allein" }
+]
+
 // ?spiel=Wilten (or alles, innsbruck, umgebung) opens that game directly.
 const GAME_PARAM = "spiel"
 
@@ -35,13 +60,15 @@ const GAME_PARAM = "spiel"
 // a finger is wide, so "the path under the pointer" would be a lottery.
 //
 // A game covers one quarter, a quarter of the city (north, east, south,
-// west), the whole city, only its long streets, the surroundings or
-// everything.
+// west), the whole city, its centre, only its long streets, only its
+// squares, the surroundings or everything.
 // Streets are cut at quarter borders, so only the stretch of a street inside
 // the game's area is in play; the rest is greyed out.
 //
-// The menu opens on page load: first the area is picked, then a second
-// screen shows that area's leaderboard and starts a game or practice. Behind
+// The menu opens on page load. It has three screens: the kind of game (the
+// city, its quarters, beyond the city), the games of that kind, each with a
+// small map of what it covers, and then the picked game's leaderboard, from
+// where a game or practice starts. Behind
 // the menu, and whenever "Erkunden" is chosen there, the whole map can be
 // explored: hovering or tapping a street shows its name.
 //
@@ -59,7 +86,8 @@ export default class extends Controller {
   static targets = [
     "svg", "prompt", "promptLabel", "feedback", "band", "bar", "score", "lives", "streak", "best", "stats",
     "nameForm", "nameInput", "rank", "boardList", "boardNote",
-    "games", "menu", "stepPick", "stepGame", "detailTitle", "detailNote",
+    "games", "menu", "stepHome", "stepPick", "stepGame", "categories", "resume", "categoryTitle", "categoryNote",
+    "detailTitle", "detailNote", "detailMap",
     "tooltip", "selectionLabel", "scoreBox", "livesBox", "bestLabel",
     "hintButton", "skipButton", "nextButton", "restartButton",
     "overlay", "overlayLabel", "overlayScore", "overlayText"
@@ -141,6 +169,7 @@ export default class extends Controller {
     this.mapWidth = data.width
     this.mapHeight = data.height
     this.zones = data.zones
+    this.water = data.water
     const svg = this.svgTarget
     const layer = () => svg.appendChild(document.createElementNS(SVG_NS, "g"))
     const zoneLayer = layer()
@@ -152,7 +181,10 @@ export default class extends Controller {
 
     this.zones.forEach((zone, index) => {
       zone.element = this.path(zoneLayer, zone.rings.map((ring) => `${this.pathData(ring)}Z`).join(""), "sg-zone")
-      zone.element.style.setProperty("--sg-hue", (index * 47) % 360)
+      zone.hue = (index * 47) % 360
+      zone.d = zone.element.getAttribute("d")
+      zone.bounds = this.boundsOf(zone.rings)
+      zone.element.style.setProperty("--sg-hue", zone.hue)
       zone.labelElement = this.labelLayer.appendChild(document.createElementNS(SVG_NS, "text"))
       zone.labelElement.setAttribute("x", zone.label[0])
       zone.labelElement.setAttribute("y", zone.label[1])
@@ -194,9 +226,8 @@ export default class extends Controller {
     this.game =
       this.requestedGame ??
       this.games.find((game) => game.key === this.saved.game) ??
-      this.games.find((game) => game.key === "innsbruck")
-    this.buildGameList()
-  }
+          this.games.find((game) => game.key === "innsbruck")
+      }
 
   // A street that carries on into a neighbouring municipality is cut there
   // into two streets of the same name. They are found here (same name, ends
@@ -268,102 +299,197 @@ export default class extends Controller {
 
   // ---- Games --------------------------------------------------------------
 
-  // Four combined games, the city in four parts, plus one game per quarter.
+  // The combined games, the city in four parts, plus one game per quarter.
+  // A game with a filter only asks for some of its area's streets.
   buildGames() {
     const indexes = (group) => this.zones.flatMap((zone, index) => (!group || zone.group === group ? [index] : []))
+    const named = (names) => this.zones.flatMap((zone, index) => (zone.group === "Innsbruck" && names.includes(zone.name) ? [index] : []))
+    const wilten = this.zones.findIndex((zone) => zone.name === "Wilten")
     const combined = [
-      { key: "alles", label: "Alles", note: "Innsbruck und Umgebung", zones: indexes() },
-      { key: "innsbruck", label: "Ganz Innsbruck", note: "Alle Stadtteile", zones: indexes("Innsbruck") },
-      { key: "innsbruck-lang", label: "Innsbruck – lange Straßen", note: `Nur Straßen ab ${LONG_STREET} m Länge`, zones: indexes("Innsbruck"), minLength: LONG_STREET },
-      { key: "umgebung", label: "Umgebung", note: "Dörfer und Nachbargemeinden", zones: indexes("Umgebung") }
+      { key: "innsbruck", category: "stadt", label: "Ganz Innsbruck", note: "Alle Stadtteile", zones: indexes("Innsbruck") },
+      {
+        key: "innsbruck-zentrum", category: "stadt", label: "Zentrum", detail: true, drawn: true,
+        note: "Innenstadt, Mariahilf, St. Nikolaus, Saggen, Dreiheiligen und Wilten bis zum Südring",
+        zones: named(CENTRE_QUARTERS), filter: (street, part) => part.zone !== wilten || CENTRE_WILTEN.has(street.name)
+      },
+      {
+        key: "innsbruck-lang", category: "stadt", label: "Lange Straßen", detail: true, drawn: true,
+        note: `Nur Straßen ab ${LONG_STREET} m Länge`, zones: indexes("Innsbruck"), filter: (street) => street.length >= LONG_STREET
+      },
+      {
+        key: "plaetze", category: "stadt", label: "Plätze", detail: true, drawn: true, noun: ["Platz", "Plätze"],
+        note: "Nur Plätze, in der Stadt und rundherum", zones: indexes(), filter: (street) => SQUARE.test(street.name)
+      },
+      { key: "alles", category: "umland", label: "Alles", note: "Innsbruck und Umgebung", zones: indexes() },
+      { key: "umgebung", category: "umland", label: "Umgebung", note: "Dörfer und Nachbargemeinden", zones: indexes("Umgebung") }
     ]
     const parts = CITY_PARTS.map(({ key, label, quarters }) => {
-      const zones = this.zones.flatMap((zone, index) => (zone.group === "Innsbruck" && quarters.includes(zone.name) ? [index] : []))
-      return { key, label, part: true, note: zones.map((index) => this.zones[index].name).join(", "), zones }
+      const zones = named(quarters)
+      return { key, label, category: "viertel", detail: true, note: zones.map((index) => this.zones[index].name).join(", "), zones }
     })
     const single = this.zones
-      .map((zone, index) => ({ key: `viertel:${zone.name}`, label: zone.name, group: zone.group, zones: [index] }))
+      .map((zone, index) => ({ key: `viertel:${zone.name}`, label: zone.name, single: true, category: zone.group === "Innsbruck" ? "viertel" : "umland", zones: [index] }))
       .sort((a, b) => a.label.localeCompare(b.label, "de"))
-    return [...combined, ...parts, ...single]
+    const games = [...combined, ...parts, ...single]
+    for (const game of games) {
+      // Streets sharing a name are one question.
+      game.total = new Set(this.streets.filter((street) => street.parts.some((part) => this.inGame(game, street, part))).map((street) => street.name)).size
+    }
+    return games
   }
 
   // Whether a part of a street is asked for in a game: it lies in the game's
-  // area and the street is long enough for it.
+  // area and passes the game's filter, if it has one.
   inGame(game, street, part) {
-    return game.zones.includes(part.zone) && street.length >= (game.minLength ?? 0)
+    return game.zones.includes(part.zone) && (!game.filter || game.filter(street, part))
   }
 
-  // The menu: big cards for the combined games, the four parts of the city,
-  // then every quarter.
-  buildGameList() {
+  // "12 Straßen", or "12 Plätze" in the game of squares.
+  count(game, number) {
+    const [one, many] = game.noun ?? ["Straße", "Straßen"]
+    return `${number} ${number === 1 ? one : many}`
+  }
+
+  // ---- Menu ----------------------------------------------------------------
+
+  // A small map of what a set of zones covers: those zones in their colours
+  // on the greyed-out rest. With a game whose streets are `drawn`, the streets
+  // it asks for are drawn in as well, since its zones alone would not tell.
+  // `hueOf` overrides a zone's colour.
+  miniMap(zoneIndexes, game = null, hueOf = (zone) => zone.hue) {
+    const inCity = zoneIndexes.every((index) => this.zones[index].group === "Innsbruck")
+    const frame = inCity
+      ? this.union(this.zones.filter((zone) => zone.group === "Innsbruck").map((zone) => zone.bounds))
+      : { minX: 0, minY: 0, maxX: this.mapWidth, maxY: this.mapHeight }
+    const width = frame.maxX - frame.minX
+    const svg = document.createElementNS(SVG_NS, "svg")
+    svg.setAttribute("viewBox", `${frame.minX} ${frame.minY} ${width} ${frame.maxY - frame.minY}`)
+    svg.setAttribute("class", "h-full w-full")
+    svg.setAttribute("aria-hidden", "true")
+
+    const chosen = new Set(zoneIndexes)
+    const faint = Boolean(game?.drawn)
+    this.zones.forEach((zone, index) => {
+      const element = this.path(svg, zone.d, "sg-mini-zone")
+      if (chosen.has(index)) element.style.fill = `hsl(${hueOf(zone)} ${faint ? "45% 90%" : "65% 72%"})`
+    })
+    for (const river of this.water) {
+      this.path(svg, this.pathData(river.line), "sg-water").setAttribute("stroke-width", river.name === "Inn" ? 70 : 18)
+    }
+    if (faint) {
+      const d = this.streets
+        .flatMap((street) => street.parts.filter((part) => this.inGame(game, street, part)))
+        .flatMap((part) => part.lines.map((line) => this.pathData(line)))
+        .join("")
+      this.path(svg, d, "sg-mini-street").setAttribute("stroke-width", width / 260)
+    }
+    return svg
+  }
+
+  make(tag, className, text) {
+    const element = document.createElement(tag)
+    element.className = className
+    if (text !== undefined) element.textContent = text
+    return element
+  }
+
+  // First screen: the three kinds of game, and a shortcut back into the game
+  // played last.
+  buildHome() {
+    const container = this.categoriesTarget
+    container.replaceChildren()
+    for (const category of CATEGORIES) {
+      const games = this.games.filter((game) => game.category === category.key)
+      const button = this.make("button", "group flex cursor-pointer flex-col overflow-hidden rounded-2xl border-2 border-gray-200 text-left transition hover:-translate-y-0.5 hover:border-gray-900 hover:shadow-lg")
+      button.type = "button"
+      button.dataset.category = category.key
+      button.dataset.action = "street-game#chooseCategory"
+      const map = this.make("span", "block aspect-[3/2] w-full overflow-hidden bg-gray-50 p-2")
+      // The city, the city in its four parts, and what lies around it.
+    const group = category.key === "umland" ? "Umgebung" : "Innsbruck"
+    const zones = this.zones.flatMap((zone, index) => (zone.group === group ? [index] : []))
+    const partOf = (zone) => CITY_PARTS.findIndex((part) => part.quarters.includes(zone.name))
+    map.appendChild(category.key === "viertel" ? this.miniMap(zones, null, (zone) => [265, 140, 10, 45][partOf(zone)]) : this.miniMap(zones))
+      const text = this.make("span", "flex flex-1 flex-col gap-1 p-4")
+      text.append(
+        this.make("span", "text-xl font-extrabold tracking-tight", category.label),
+        this.make("span", "text-sm text-gray-500", category.note),
+        this.make("span", "mt-auto pt-2 text-sm font-bold text-amber-600", `${games.length} Spiele →`)
+      )
+      button.append(map, text)
+      container.appendChild(button)
+    }
+
+    const last = this.games.find((game) => game.key === this.saved.game)
+    const resume = this.resumeTarget
+    resume.classList.toggle("hidden", !last)
+    resume.classList.toggle("flex", Boolean(last))
+    if (!last) return
+    resume.dataset.game = last.key
+    const best = this.bestFor(last, "spiel")
+    resume.querySelector("[data-role=label]").textContent = last.label
+    resume.querySelector("[data-role=note]").textContent = [this.count(last, last.total), best && `Dein Bestwert ${best}`].filter(Boolean).join(" · ")
+    resume.querySelector("[data-role=map]").replaceChildren(this.miniMap(last.zones, last))
+  }
+
+  // Second screen: the games of one kind. The combined ones as big cards,
+  // then every quarter or village.
+  buildGameList(category) {
+    this.category = category
+    this.categoryTitleTarget.textContent = category.label
+    this.categoryNoteTarget.textContent = category.note
     const container = this.gamesTarget
     container.replaceChildren()
+    const games = this.games.filter((game) => game.category === category.key)
 
-    const cards = document.createElement("div")
-    cards.className = "grid gap-3 sm:grid-cols-2"
-    for (const game of this.games.filter((game) => !game.group && !game.part)) {
-      cards.appendChild(this.gameButton(game, "flex cursor-pointer flex-col rounded-xl border-2 border-gray-200 p-4 text-left hover:border-gray-900", "text-xl font-extrabold"))
-    }
+    const cards = this.make("div", "grid grid-cols-2 gap-3")
+    for (const game of games.filter((game) => !game.single)) cards.appendChild(this.gameButton(game))
     container.appendChild(cards)
 
-    const partsHeading = document.createElement("h3")
-    partsHeading.className = "mt-5 mb-2 text-xs font-bold tracking-widest text-gray-500 uppercase"
-    partsHeading.textContent = "Innsbruck in vier Teilen"
-    const partsGrid = document.createElement("div")
-    partsGrid.className = "grid gap-2 sm:grid-cols-2"
-    for (const game of this.games.filter((game) => game.part)) {
-      partsGrid.appendChild(this.gameButton(game, "flex cursor-pointer flex-col gap-0.5 rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-gray-900", "font-semibold", "text-xs text-gray-500"))
-    }
-    container.append(partsHeading, partsGrid)
-
-    for (const group of [...new Set(this.zones.map((zone) => zone.group))]) {
-      const heading = document.createElement("h3")
-      heading.className = "mt-5 mb-2 text-xs font-bold tracking-widest text-gray-500 uppercase"
-      heading.textContent = `Ein Viertel · ${group}`
-      const grid = document.createElement("div")
-      grid.className = "grid grid-cols-2 gap-2 sm:grid-cols-3"
-      for (const game of this.games.filter((game) => game.group === group)) {
-        grid.appendChild(this.gameButton(game, "flex cursor-pointer flex-col gap-0.5 rounded-lg border border-gray-200 px-3 py-2 text-left hover:border-gray-900", "font-semibold"))
-      }
-      container.append(heading, grid)
-    }
+    const single = games.filter((game) => game.single)
+    if (!single.length) return
+    const grid = this.make("div", "grid grid-cols-2 gap-2 sm:grid-cols-4")
+    for (const game of single) grid.appendChild(this.gameButton(game))
+    container.append(this.make("h3", "mt-6 mb-2 text-xs font-bold tracking-widest text-gray-500 uppercase", category.single), grid)
   }
 
-  // A tile: the area with its number of streets, the player's own best and
-  // the leaderboard's record.
-  gameButton(game, className, labelClass, noteClass = "text-sm text-gray-500") {
-    const names = new Set(this.streets.filter((street) => street.parts.some((part) => this.inGame(game, street, part))).map((street) => street.name))
-    game.total = names.size
-
-    const button = document.createElement("button")
+  // A tile: a small map of the area, its number of streets, the player's own
+  // best and the leaderboard's record.
+  gameButton(game) {
+    const big = !game.single
+    const button = this.make("button", `flex cursor-pointer flex-col overflow-hidden rounded-xl border-2 border-gray-200 text-left transition hover:-translate-y-0.5 hover:border-gray-900 hover:shadow-lg`)
     button.type = "button"
-    button.className = className
     button.dataset.game = game.key
     button.dataset.action = "street-game#chooseGame"
-    const label = document.createElement("span")
-    label.className = labelClass
-    label.textContent = `${game.label} `
-    const total = document.createElement("span")
-    total.className = "font-normal text-gray-500"
-    total.textContent = `(${game.total})`
-    total.title = `${game.total} Straßen`
+    const map = this.make("span", `block w-full overflow-hidden bg-gray-50 ${big ? "aspect-[2/1] p-2" : "aspect-[3/2] p-1"}`)
+    map.appendChild(this.miniMap(game.zones, game))
+    const text = this.make("span", `flex flex-1 flex-col gap-0.5 ${big ? "p-3" : "px-2.5 py-2"}`)
+    const label = this.make("span", big ? "text-lg leading-tight font-extrabold" : "text-sm leading-tight font-bold", `${game.label} `)
+    const total = this.make("span", "font-normal text-gray-500", `(${game.total})`)
+    total.title = this.count(game, game.total)
     label.appendChild(total)
-    button.appendChild(label)
-    if (game.note) {
-      const note = document.createElement("span")
-      note.className = noteClass
-      note.textContent = game.note
-      button.appendChild(note)
-    }
-    const stats = document.createElement("span")
-    stats.className = game.note && !game.part ? "mt-auto flex flex-col pt-3 text-sm tabular-nums text-gray-700" : "flex flex-wrap gap-x-3 text-xs tabular-nums text-gray-500"
+    text.appendChild(label)
+    if (game.note) text.appendChild(this.make("span", "text-xs text-gray-500", game.note))
+    const stats = this.make("span", "mt-auto flex flex-wrap gap-x-3 pt-1 text-xs tabular-nums text-gray-600")
     for (const role of ["own", "record"]) {
       const line = document.createElement("span")
       line.dataset.role = role
       stats.appendChild(line)
     }
-    button.appendChild(stats)
+    text.appendChild(stats)
+    button.append(map, text)
     return button
+  }
+
+  chooseCategory(event) {
+    this.showCategory(CATEGORIES.find((category) => category.key === event.currentTarget.dataset.category))
+  }
+
+  showCategory(category = this.category ?? CATEGORIES[0]) {
+    this.buildGameList(category)
+    this.refreshGameList()
+    this.loadRecords()
+    this.showStep("pick")
   }
 
   // First step of the menu: an area was picked, show its screen.
@@ -376,8 +502,10 @@ export default class extends Controller {
   showDetail(game) {
     this.picked = game
     this.detailTitleTarget.textContent = game.label
-    const facts = [`${game.total} Straßen`]
-    if (game.part || game.minLength) facts.unshift(game.note)
+    this.category = CATEGORIES.find((category) => category.key === game.category)
+    this.detailMapTarget.replaceChildren(this.miniMap(game.zones, game))
+    const facts = [this.count(game, game.total)]
+    if (game.detail) facts.unshift(game.note)
     if (this.bestFor(game, "spiel")) facts.push(`Dein Rekord ${this.bestFor(game, "spiel")}`)
     if (this.bestFor(game, "ueben")) facts.push(`Beste Serie beim Üben ${this.bestFor(game, "ueben")}`)
     this.detailNoteTarget.textContent = facts.join(" · ")
@@ -386,13 +514,18 @@ export default class extends Controller {
     this.loadBoard()
   }
 
+  showHome() {
+    this.buildHome()
+    this.showStep("home")
+  }
+
+  // "Zurück" on a game's screen: the games of its kind.
   showPick() {
-    this.refreshGameList()
-    this.loadRecords()
-    this.showStep("pick")
+    this.showCategory()
   }
 
   showStep(step) {
+    this.stepHomeTarget.classList.toggle("hidden", step !== "home")
     this.stepPickTarget.classList.toggle("hidden", step !== "pick")
     this.stepGameTarget.classList.toggle("hidden", step !== "game")
     this.menuTarget.classList.remove("hidden")
@@ -418,7 +551,7 @@ export default class extends Controller {
   }
 
   openMenu() {
-    this.showPick()
+    this.showHome()
   }
 
   // The leaderboard of the game just played (or being played).
@@ -466,10 +599,10 @@ export default class extends Controller {
     if (!window.confirm("Alle Rekorde wirklich zurücksetzen?")) return
     this.saved.scores = {}
     this.saved.streaks = {}
-    this.save()
-    this.refreshGameList()
-    this.updateStats()
-  }
+      this.save()
+      this.buildHome()
+      this.updateStats()
+    }
 
   // ---- Playing -----------------------------------------------------------
 
@@ -712,10 +845,11 @@ export default class extends Controller {
       this.refreshGameList()
     }
 
-    const streets = `${found} ${found === 1 ? "Straße" : "Straßen"}`
+    const streets = this.count(this.game, found)
     const hearts = `${this.lives} Leben übrig`
-    const sum = bonus ? `${found} von ${this.total} Straßen + ${bonus} Bonus (${hearts})` : `von ${this.total} Straßen`
-    const label = completed ? (this.lives === LIVES ? "Fehlerfrei durchgespielt" : "Alle Straßen geschafft") : "Spiel vorbei"
+    const many = this.count(this.game, this.total)
+    const sum = bonus ? `${found} von ${many} + ${bonus} Bonus (${hearts})` : `von ${many}`
+    const label = completed ? (this.lives === LIVES ? "Fehlerfrei durchgespielt" : "Alles geschafft") : "Spiel vorbei"
     const text = record ? `Neuer Rekord für ${this.game.label}!` : `Rekord für ${this.game.label}: ${previous}`
     this.ask(label, `${streets} gefunden`)
     this.say(`${bonus ? `+${bonus} Bonus für ${hearts}. ` : ""}${text} Längste Serie: ${this.bestStreak}.`, record ? "good" : "neutral")

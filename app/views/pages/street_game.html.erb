@@ -99,35 +99,68 @@
   <div class="fixed inset-0 z-40 hidden items-center justify-center bg-gray-900/60 p-4"
        data-street-game-target="menu"
        data-action="click->street-game#backdropClose keydown.esc@window->street-game#closeMenu">
-    <div class="max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-label="Spielmenü">
-      <%# Step one: pick the area. %>
-      <div data-street-game-target="stepPick">
-        <div class="flex items-start justify-between gap-4">
+    <div class="max-h-full w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-label="Spielmenü">
+      <%# Step one: the kind of game. %>
+      <div data-street-game-target="stepHome">
+        <div class="flex items-start justify-between gap-4 rounded-t-2xl bg-gray-900 p-6 text-white">
           <div>
-            <h2 class="text-2xl font-extrabold tracking-tight">Innsbrucker Straßenspiel</h2>
-            <p class="mt-1 text-gray-600">Finde die gefragte Straße auf der Karte. Wo möchtest du spielen?</p>
+            <p class="text-xs font-bold tracking-widest text-amber-400 uppercase">Wo ist …?</p>
+            <h2 class="mt-1 text-3xl font-extrabold tracking-tight">Innsbrucker Straßenspiel</h2>
+            <p class="mt-1 text-gray-300">Finde die gefragte Straße auf der Karte. Drei Leben – wie weit kommst du?</p>
           </div>
-          <button type="button" class="cursor-pointer text-3xl leading-none text-gray-500 hover:text-gray-900" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
+          <button type="button" class="cursor-pointer text-3xl leading-none text-gray-400 hover:text-white" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
         </div>
 
-        <div class="mt-5" data-street-game-target="games"></div>
-
-        <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
-          <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-4 py-2 font-bold hover:border-gray-900" data-action="street-game#explore">
-            Karte erkunden <span class="font-normal text-gray-500">· ohne Spiel</span>
+        <div class="p-6">
+          <%# Straight back into the game played last. %>
+          <button type="button" class="mb-5 hidden w-full cursor-pointer items-center gap-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-3 text-left transition hover:border-gray-900"
+                  data-street-game-target="resume" data-action="street-game#chooseGame">
+            <span class="block h-16 w-24 shrink-0 rounded-lg bg-white p-1" data-role="map"></span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-xs font-bold tracking-widest text-amber-700 uppercase">Zuletzt gespielt</span>
+              <span class="block truncate text-xl font-extrabold" data-role="label"></span>
+              <span class="block text-sm text-gray-600 tabular-nums" data-role="note"></span>
+            </span>
+            <span class="text-2xl font-bold text-amber-700" aria-hidden="true">→</span>
           </button>
-          <button type="button" class="cursor-pointer text-xs text-gray-500 underline" data-action="street-game#resetRecords">Meine Rekorde zurücksetzen</button>
+
+          <h3 class="mb-2 text-xs font-bold tracking-widest text-gray-500 uppercase">Was möchtest du spielen?</h3>
+          <div class="grid gap-3 sm:grid-cols-3" data-street-game-target="categories"></div>
+
+          <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
+            <button type="button" class="cursor-pointer rounded-xl border-2 border-gray-300 px-4 py-2 font-bold hover:border-gray-900" data-action="street-game#explore">
+              Karte erkunden <span class="font-normal text-gray-500">· ohne Spiel</span>
+            </button>
+            <button type="button" class="cursor-pointer text-xs text-gray-500 underline" data-action="street-game#resetRecords">Meine Rekorde zurücksetzen</button>
+          </div>
         </div>
       </div>
 
-      <%# Step two: the area's leaderboard, then a game or practice. %>
-      <div class="hidden" data-street-game-target="stepGame">
+      <%# Step two: the games of that kind. %>
+      <div class="hidden p-6" data-street-game-target="stepPick">
         <div class="flex items-start justify-between gap-4">
-          <button type="button" class="cursor-pointer text-sm font-semibold text-gray-500 hover:text-gray-900" data-action="street-game#showPick">← Anderes Gebiet</button>
+          <button type="button" class="cursor-pointer text-sm font-semibold text-gray-500 hover:text-gray-900" data-action="street-game#showHome">← Übersicht</button>
           <button type="button" class="cursor-pointer text-3xl leading-none text-gray-500 hover:text-gray-900" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
         </div>
-        <h2 class="mt-1 text-3xl font-extrabold tracking-tight" data-street-game-target="detailTitle"></h2>
-        <p class="mt-1 text-gray-600" data-street-game-target="detailNote"></p>
+        <h2 class="mt-1 text-3xl font-extrabold tracking-tight" data-street-game-target="categoryTitle"></h2>
+        <p class="mt-1 text-gray-600" data-street-game-target="categoryNote"></p>
+
+        <div class="mt-5" data-street-game-target="games"></div>
+      </div>
+
+      <%# Step three: the game's leaderboard, then a game or practice. %>
+      <div class="hidden p-6" data-street-game-target="stepGame">
+        <div class="flex items-start justify-between gap-4">
+          <button type="button" class="cursor-pointer text-sm font-semibold text-gray-500 hover:text-gray-900" data-action="street-game#showPick">← Anderes Spiel</button>
+          <button type="button" class="cursor-pointer text-3xl leading-none text-gray-500 hover:text-gray-900" data-action="street-game#closeMenu" aria-label="Schließen">&times;</button>
+        </div>
+        <div class="mt-2 flex items-center gap-4">
+          <div class="h-24 w-36 shrink-0 rounded-xl bg-gray-50 p-1.5" data-street-game-target="detailMap"></div>
+          <div class="min-w-0">
+            <h2 class="text-3xl font-extrabold tracking-tight" data-street-game-target="detailTitle"></h2>
+            <p class="mt-1 text-gray-600" data-street-game-target="detailNote"></p>
+          </div>
+        </div>
 
         <div class="mt-5 grid gap-3 sm:grid-cols-2">
           <button type="button" class="cursor-pointer rounded-xl bg-gray-900 p-4 text-left text-white hover:bg-gray-700" data-kind="spiel" data-action="street-game#play">

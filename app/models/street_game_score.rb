@@ -3,7 +3,7 @@
 # three lives. Practising is not ranked. Scores are reported by the browser
 # and taken on trust.
 class StreetGameScore < ApplicationRecord
-  COMBINED_GAMES = %w[alles innsbruck innsbruck-lang innsbruck-nord innsbruck-ost innsbruck-sued innsbruck-west umgebung].freeze
+  COMBINED_GAMES = %w[alles innsbruck innsbruck-zentrum innsbruck-lang plaetze innsbruck-nord innsbruck-ost innsbruck-sued innsbruck-west umgebung].freeze
   DATA_FILE = Rails.public_path.join("data/street_game.json")
   TOP = 10
 

@@ -34,6 +34,19 @@
   stroke: #f59e0b;
   stroke-width: 3;
 }
+/* The small maps on the menu's tiles. */
+.sg-mini-zone {
+  fill: #e5e7eb;
+  stroke: #fff;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.sg-mini-street {
+  fill: none;
+  stroke: #1f2937;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .sg-city {
   fill: none;
   stroke: #9ca3af;
