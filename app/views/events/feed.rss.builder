@@ -12,7 +12,7 @@ xml.rss version: "2.0", "xmlns:atom" => "http://www.w3.org/2005/Atom" do
       xml.item do
         xml.title "#{event.name} – #{event.datetime.strftime("%d.%m.%Y %H:%M")} – #{event.location}"
         xml.description event.description.presence || "#{event.name} am #{event.datetime.strftime("%d.%m.%Y %H:%M")}, #{event.location}"
-        xml.link event.link
+        xml.link event.web_link || root_url
         xml.guid "ibk-dashboard:#{event.organization}:#{event.name}:#{event.datetime.iso8601}", isPermaLink: "false"
         xml.pubDate event.created_at.rfc2822
         xml.category event.organization

@@ -55,9 +55,6 @@ accessories:
       - bugsink_data:/data
 
 volumes:
-  - "storage:/rails/storage"
-
-volumes:
   - "ibk_dashboard_2_storage:/rails/storage"
 
 asset_path: /rails/public/assets

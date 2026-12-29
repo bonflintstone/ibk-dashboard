@@ -43,6 +43,14 @@ RSpec.describe "Bookmarks API" do
       expect(keys_of(list)).to eq(%w[b c])
     end
 
+    it "ignores over-long keys and caps how many keys one request adds" do
+      stub_const("BookmarksController::MAX_KEYS_PER_REQUEST", 2)
+
+      patch bookmarks_path, params: { add: [ "x" * 301, "a", "b" ] }, as: :json
+
+      expect(response.parsed_body["keys"]).to eq([ "a" ])
+    end
+
     it "creates a fresh list for an unknown token" do
       patch bookmarks_path, params: { token: "stale", add: [ "a" ] }, as: :json
 

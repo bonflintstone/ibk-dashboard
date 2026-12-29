@@ -40,16 +40,15 @@ class ExtractEventFromLink
 
   def self.normalize_url(url)
     url = "https://#{url}" unless url.to_s.match?(%r{\Ahttps?://}i)
-    uri = URI.parse(url)
-    raise "Unsupported URL" unless uri.is_a?(URI::HTTP) && uri.host.present?
-
-    uri.to_s
-  rescue URI::InvalidURIError
+    SafeFetch.parse(url).to_s
+  rescue SafeFetch::Blocked, URI::InvalidURIError
     raise "Unsupported URL"
   end
 
+  # The link comes from a visitor, so it is fetched through SafeFetch, which
+  # refuses internal addresses on the URL and on every redirect.
   def self.fetch_text(url)
-    response = HTTParty.get(url, headers: { "User-Agent" => USER_AGENT }, follow_redirects: true, timeout: 15)
+    response = SafeFetch.get(url, headers: { "User-Agent" => USER_AGENT }, timeout: 15)
     raise "Could not load the page (#{response.code})" unless response.code == 200
 
     document = Nokogiri::HTML(response.body)

@@ -37,4 +37,19 @@ RSpec.describe "Admin" do
 
     expect(response).to have_http_status(:ok)
   end
+
+  it "has no Content Security Policy, the admin UI brings its own inline scripts" do
+    get "/admin", headers: basic_auth("test-password")
+
+    expect(response.headers["Content-Security-Policy"]).to be_nil
+  end
+
+  it "refuses further attempts after too many wrong passwords" do
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+
+    AdminAuthentication::MAX_FAILED_LOGINS.times { get "/admin", headers: basic_auth("wrong") }
+    get "/admin", headers: basic_auth("test-password")
+
+    expect(response).to have_http_status(:too_many_requests)
+  end
 end

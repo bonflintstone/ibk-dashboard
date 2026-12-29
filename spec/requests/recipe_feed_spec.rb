@@ -19,6 +19,13 @@ RSpec.describe "Recipe feed" do
     expect(rss.at_xpath("/rss/channel/item/link").text).to eq("https://example.com/newer")
   end
 
+  it "also takes the token as a query parameter" do
+    get recipes_path(token: Recipe.feed_token)
+
+    expect(response).to have_http_status(:success)
+    expect(response.media_type).to eq("application/rss+xml")
+  end
+
   it "shows the recipe's own address, abstract and picture once known" do
     Recipe.create!(title: "Detailed", link: "https://example.com/redirect", published_at: 1.hour.ago,
                    url: "https://example.com/recipe", summary: "Tofu & more",

@@ -1,6 +1,15 @@
 class EventsController < ApplicationController
   after_action :track_visit, only: :index
 
+  # Both actions cost Claude API calls (extraction, and the AI review of each
+  # submission), so they are limited per IP on top of the captcha.
+  rate_limit to: 5, within: 10.minutes, only: :extract, name: "extract", with: -> {
+    render json: { error: "Zu viele Anfragen. Bitte versuche es später erneut." }, status: :too_many_requests
+  }
+  rate_limit to: 5, within: 10.minutes, only: :create, name: "create", with: -> {
+    redirect_to root_path, flash: { alert: "Zu viele Einreichungen. Bitte versuche es später erneut." }
+  }
+
   def index
     # filtering by organization happens client-side (events_controller.js)
     @events = Event
@@ -56,20 +65,37 @@ class EventsController < ApplicationController
 
   private
 
-  # How long a solved captcha stays valid for the rest of the submission flow.
+  # How long a solved captcha stays valid for the rest of the submission flow,
+  # and how many extract/create requests it covers in that time.
   CAPTCHA_SESSION_TTL = 1.hour
+  CAPTCHA_SESSION_USES = 6
 
   # hCaptcha tokens are single-use: extract consumes the token, so the
   # successful check is remembered in the session and create passes without
   # the submitter having to solve a second captcha.
   def captcha_passed?
-    verified_at = session[:captcha_verified_at]
-    return true if verified_at.present? && Time.zone.at(verified_at) > CAPTCHA_SESSION_TTL.ago
-
+    return true if captcha_pass_usable?
     return false unless Hcaptcha.verify?(params["h-captcha-response"], remote_ip: request.remote_ip)
 
     session[:captcha_verified_at] = Time.current.to_i
+    session[:captcha_pass] = SecureRandom.hex(16)
+    count_captcha_use
     true
+  end
+
+  # The session lives in a cookie the client can replay, so the uses of a
+  # solved captcha are counted on the server, under a random id.
+  def captcha_pass_usable?
+    verified_at = session[:captcha_verified_at]
+    return false if verified_at.blank? || session[:captcha_pass].blank?
+    return false unless Time.zone.at(verified_at) > CAPTCHA_SESSION_TTL.ago
+
+    uses = count_captcha_use
+    uses.nil? || uses <= CAPTCHA_SESSION_USES # nil: a cache store without counters (test)
+  end
+
+  def count_captcha_use
+    Rails.cache.increment("captcha_pass:#{session[:captcha_pass]}", 1, expires_in: CAPTCHA_SESSION_TTL)
   end
 
   def track_visit

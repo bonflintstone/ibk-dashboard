@@ -13,6 +13,13 @@ RSpec.describe Hcaptcha do
     expect(Hcaptcha.verify?(nil)).to be(true)
   end
 
+  it "fails closed in production when no secret key is configured" do
+    ENV["HCAPTCHA_SECRET_KEY"] = nil
+    allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new("production"))
+
+    expect(Hcaptcha.verify?("token")).to be(false)
+  end
+
   context "with a configured secret key" do
     before { ENV["HCAPTCHA_SECRET_KEY"] = "secret" }
 

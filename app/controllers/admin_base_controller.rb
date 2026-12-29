@@ -3,4 +3,7 @@
 class AdminBaseController < ActionController::Base
   include AdminAuthentication
   before_action :authenticate_admin!
+
+  # Mission Control brings its own inline scripts; see the policy initializer.
+  content_security_policy false
 end

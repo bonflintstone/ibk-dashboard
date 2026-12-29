@@ -34,10 +34,10 @@ class IcsCalendar
       "DTEND:#{timestamp(event.datetime + DEFAULT_DURATION)}",
       "SUMMARY:#{escape(event.name)}",
       "LOCATION:#{escape(event.location)}",
-      "DESCRIPTION:#{escape([ event.description, event.link ].compact_blank.join("\n\n"))}",
-      "URL:#{escape(event.link)}",
+      "DESCRIPTION:#{escape([ event.description, event.web_link ].compact_blank.join("\n\n"))}",
+      ("URL:#{escape(event.web_link)}" if event.web_link),
       "END:VEVENT"
-    ]
+    ].compact
   end
 
   def timestamp(time) = time.utc.strftime("%Y%m%dT%H%M%SZ")

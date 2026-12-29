@@ -1,0 +1,20 @@
+# Keep secrets, local state and git history out of the image. Kamal builds
+# from a git clone, where these are absent anyway; this covers a manual
+# `docker build .` in the working directory.
+/.git/
+/.gitignore
+/.env*
+/config/master.key
+/config/credentials/*.key
+/log/*
+/tmp/*
+!/log/.keep
+!/tmp/.keep
+/tmp/pids/*
+/storage/*
+!/storage/.keep
+/spec/
+/.github/
+/.kamal/
+/Dockerfile
+/.dockerignore

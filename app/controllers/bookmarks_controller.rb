@@ -1,6 +1,13 @@
 # JSON API behind the browser-side bookmark store. There are no accounts:
 # a BookmarkList's token is the only credential (see BookmarkList).
 class BookmarksController < ApplicationController
+  # Anyone can write here without a token, so writes are limited per IP and
+  # each request is capped in how many keys, and how long a key, it may add.
+  MAX_KEYS_PER_REQUEST = 200
+  MAX_KEY_LENGTH = 300
+
+  rate_limit to: 60, within: 1.minute, only: %i[update merge]
+
   def show
     list = BookmarkList.find_by(token: params[:token])
     return head :not_found if list.nil?
@@ -13,8 +20,8 @@ class BookmarksController < ApplicationController
   # client always adopts the returned token.
   def update
     list = BookmarkList.find_by(token: params[:token]) || BookmarkList.create!
-    Array(params[:add]).each { |key| list.bookmarks.find_or_create_by(event_key: key) }
-    list.bookmarks.where(event_key: Array(params[:remove])).destroy_all
+    keys_param(:add).each { |key| list.bookmarks.find_or_create_by(event_key: key) }
+    list.bookmarks.where(event_key: keys_param(:remove)).destroy_all
 
     render json: { token: list.token, keys: list.keys }
   end
@@ -50,5 +57,12 @@ class BookmarksController < ApplicationController
     svg = RQRCode::QRCode.new(root_url(sync: list.token))
       .as_svg(module_size: 6, use_path: true, viewbox: true)
     render plain: svg, content_type: "image/svg+xml"
+  end
+
+  private
+
+  def keys_param(name)
+    Array(params[name]).first(MAX_KEYS_PER_REQUEST)
+      .select { |key| key.is_a?(String) && key.present? && key.length <= MAX_KEY_LENGTH }
   end
 end

@@ -1,6 +1,6 @@
 # Server-side verification for the hCaptcha widget on the event form.
-# Without configured keys (development, test) verification passes, so the
-# form stays usable locally.
+# Without configured keys verification passes in development and test, so the
+# form stays usable locally. In production missing keys fail closed.
 class Hcaptcha
   VERIFY_URL = "https://api.hcaptcha.com/siteverify"
 
@@ -9,7 +9,7 @@ class Hcaptcha
   def self.configured? = ENV["HCAPTCHA_SECRET_KEY"].present?
 
   def self.verify?(token, remote_ip: nil)
-    return true unless configured?
+    return !Rails.env.production? unless configured?
     return false if token.blank?
 
     response = HTTParty.post(

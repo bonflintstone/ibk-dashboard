@@ -20,6 +20,9 @@ Rails.application.routes.draw do
 
   get "feed" => "events#feed", as: :feed, defaults: { format: "rss" }
 
+  # The token as a query parameter is kept out of the logs (filtered); the
+  # path form is the older address and stays for existing subscriptions.
+  get "recipes" => "recipes#feed", as: :recipes, defaults: { format: "rss" }
   get "recipes/:token" => "recipes#feed", as: :recipe_feed, defaults: { format: "rss" }
 
   resource :bookmarks, only: %i[show update] do

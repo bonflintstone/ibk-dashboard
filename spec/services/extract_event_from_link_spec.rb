@@ -8,7 +8,7 @@ RSpec.describe ExtractEventFromLink do
     client = double("Anthropic::Client", messages: messages)
     allow(Anthropic::Client).to receive(:new).and_return(client)
     ExtractEventFromLink.instance_variable_set(:@anthropic, nil)
-    allow(HTTParty).to receive(:get).and_return(double(code: 200, body: html))
+    allow(SafeFetch).to receive(:get).and_return(SafeFetch::Response.new(200, html))
   end
 
   def stub_extraction(fields)
@@ -30,7 +30,7 @@ RSpec.describe ExtractEventFromLink do
 
     ExtractEventFromLink.call("treibhaus.at/programm")
 
-    expect(HTTParty).to have_received(:get).with("https://treibhaus.at/programm", anything)
+    expect(SafeFetch).to have_received(:get).with("https://treibhaus.at/programm", anything)
     expect(messages).to have_received(:create) do |params|
       content = params[:messages].first[:content]
       expect(content).to include("Großes Konzert")
@@ -39,12 +39,17 @@ RSpec.describe ExtractEventFromLink do
   end
 
   it "raises when the page cannot be loaded" do
-    allow(HTTParty).to receive(:get).and_return(double(code: 404, body: ""))
+    allow(SafeFetch).to receive(:get).and_return(SafeFetch::Response.new(404, ""))
 
     expect { ExtractEventFromLink.call("https://example.test/x") }.to raise_error(/Could not load/)
   end
 
   it "rejects non-http URLs" do
     expect { ExtractEventFromLink.call("javascript:alert(1)") }.to raise_error(/Unsupported URL/)
+  end
+
+  it "rejects URLs on a non-standard port without fetching" do
+    expect { ExtractEventFromLink.call("http://example.test:8000/") }.to raise_error(/Unsupported URL/)
+    expect(SafeFetch).not_to have_received(:get)
   end
 end

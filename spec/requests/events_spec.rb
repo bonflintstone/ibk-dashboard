@@ -22,6 +22,25 @@ RSpec.describe "Events page" do
     expect(response.body).to include("#date-#{1.day.from_now.to_date.iso8601}")
   end
 
+  it "never renders a stored non-web link as an href" do
+    event = Event.new(name: "Alt", location: "Treibhaus", organization: "Treibhaus",
+                      datetime: 1.day.from_now, link: "javascript:alert(1)", source: :scraper)
+    event.save!(validate: false)
+
+    get root_path
+
+    expect(response.body).to include("Alt")
+    expect(response.body).not_to include("javascript:alert")
+  end
+
+  it "sends a Content Security Policy with a nonce for the importmap scripts" do
+    get root_path
+
+    policy = response.headers["Content-Security-Policy"]
+    expect(policy).to include("default-src 'self'").and include("object-src 'none'")
+    expect(policy).to match(/script-src 'self' [^;]*'nonce-/)
+  end
+
   it "shows uncategorized events under Andere" do
     Event.create!(name: "Frisch gescraped", location: "Treibhaus", organization: "Treibhaus",
                   datetime: 1.day.from_now, link: "https://example.com", source: :scraper)
@@ -75,6 +94,14 @@ RSpec.describe "Events page" do
       expect(Event.count).to eq(0)
     end
 
+    it "rejects links that are not web addresses" do
+      post events_path, params: { event: { name: "Impro-Abend", location: "Bogen 30",
+                                           link: "javascript:alert(1)", datetime: 1.day.from_now.iso8601 } }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(Event.count).to eq(0)
+    end
+
     it "rejects submissions with a past date" do
       post events_path, params: { event: { name: "Altes Event", location: "Bogen 30",
                                            link: "https://example.com", datetime: 1.day.ago.iso8601 } }
@@ -113,6 +140,23 @@ RSpec.describe "Events page" do
       expect(response).to have_http_status(:forbidden)
       expect(response.parsed_body["error"]).to include("Captcha")
       expect(ExtractEventFromLink).not_to have_received(:call)
+    end
+
+    context "with a counting cache store" do
+      before { allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new) }
+
+      it "asks for a new captcha once a solved one has been used up" do
+        allow(ExtractEventFromLink).to receive(:call).and_return({})
+        allow(Hcaptcha).to receive(:verify?).and_return(true, false)
+        stub_const("EventsController::CAPTCHA_SESSION_USES", 3)
+
+        statuses = 4.times.map do
+          post extract_events_path, params: { link: "https://x.test" }, as: :json
+          response.status
+        end
+
+        expect(statuses).to eq([ 200, 200, 200, 403 ])
+      end
     end
 
     it "does not require a second captcha solve for the submission after a verified extraction" do

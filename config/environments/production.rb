@@ -64,12 +64,10 @@ Rails.application.configure do
   # Only use :id for inspections in production.
   config.active_record.attributes_for_inspect = [ :id ]
 
-  # Enable DNS rebinding protection and other `Host` header attacks.
-  # config.hosts = [
-  #   "example.com",     # Allow requests from example.com
-  #   /.*\.example\.com/ # Allow requests from subdomains like `www.example.com`
-  # ]
-  #
-  # Skip DNS rebinding protection for the default health check endpoint.
-  # config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
+  # Only answer for our own hosts (the ones kamal-proxy routes, see
+  # config/deploy.yml), so a forged Host header never reaches the app.
+  config.hosts = [ "ibk-dashboard.at", "www.ibk-dashboard.at" ]
+
+  # The health check is requested by kamal-proxy with the container's address.
+  config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
 end
